@@ -1,6 +1,7 @@
 import 'package:intl/intl.dart';
 
 import 'constants.dart';
+import 'dairy_date.dart';
 
 class CartDeliveryCopy {
   CartDeliveryCopy._();
@@ -13,6 +14,34 @@ class CartDeliveryCopy {
     if (parsed == null) return rawDate;
 
     return DateFormat('EEE, d MMM').format(parsed);
+  }
+
+  /// The target date in words: "Tomorrow" when it is, otherwise the date
+  /// itself. Once the area's cutoff has passed the next open delivery is the
+  /// day after tomorrow, so it must never be assumed to be tomorrow.
+  static String dayLabel(Map<String, dynamic>? status, {DateTime? now}) {
+    final rawDate = status?['date'];
+    final date = rawDate is String ? DateTime.tryParse(rawDate) : null;
+    if (date == null) return 'Next delivery';
+
+    final today = DairyDate.today(now);
+    if (date == DateTime(today.year, today.month, today.day + 1)) {
+      return 'Tomorrow';
+    }
+    return dateLabel(status);
+  }
+
+  /// [dayLabel] for the middle of a sentence.
+  static String dayInSentence(Map<String, dynamic>? status, {DateTime? now}) {
+    final label = dayLabel(status, now: now);
+    if (label == 'Tomorrow') return 'tomorrow';
+    if (label == 'Next delivery') return 'your next delivery';
+    return label;
+  }
+
+  static String cartTitle(Map<String, dynamic>? status, {DateTime? now}) {
+    final label = dayLabel(status, now: now);
+    return label == 'Tomorrow' ? "Tomorrow's Cart" : 'Cart for $label';
   }
 
   static String windowLabel(Map<String, dynamic>? status) {

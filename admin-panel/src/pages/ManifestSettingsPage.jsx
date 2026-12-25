@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Clock, Save, RefreshCw } from 'lucide-react';
 import api from '../services/api';
+import { dairyDate } from '../utils/date';
 
 export default function ManifestSettingsPage() {
   const [settings, setSettings] = useState(null);
@@ -40,7 +41,10 @@ export default function ManifestSettingsPage() {
       setSettings(next);
       setCutoffTime(next.cutoff_time);
       setGenerationTime(next.generation_time);
-      setMessage('Manifest schedule updated.');
+      const tomorrow = dairyDate(1);
+      setMessage(next.closed_through >= tomorrow
+        ? `Manifest schedule updated. ${tomorrow} is already generated and stays closed for changes.`
+        : 'Manifest schedule updated.');
     } catch (err) {
       setMessage(err.response?.data?.error || 'Failed to update schedule');
     } finally {

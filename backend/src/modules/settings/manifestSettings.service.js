@@ -67,6 +67,8 @@ function settingsFromAreaDoc(areaDocId, area = {}, requestedAreaId = areaDocId) 
     cutoff_time: area.manifest_cutoff_time || fallback.cutoff_time,
     generation_time: area.manifest_generation_time || fallback.generation_time,
     timezone: config.timezone,
+    // Latest delivery date whose generation has started (see closeDeliveryDate).
+    closed_through: area.manifest_closed_through || null,
     is_default: !area.manifest_cutoff_time && !area.manifest_generation_time,
     is_area_record_missing: false,
   };
@@ -111,10 +113,30 @@ async function updateAreaManifestSettings(areaId, { cutoff_time, generation_time
   return getAreaManifestSettings(areaId);
 }
 
+/**
+ * Is tomorrow's delivery closed for changes? True from the cutoff on, and also
+ * once tomorrow has been generated: moving the cutoff later that evening must
+ * not reopen a date whose orders and manifest already exist.
+ */
+function isTomorrowClosed(settings, current = dateUtil.now()) {
+  if (isAtOrPast(settings.cutoff_time, current)) return true;
+  const tomorrow = current.clone().add(1, 'day').format('YYYY-MM-DD');
+  return Boolean(settings.closed_through && settings.closed_through >= tomorrow);
+}
+
+/** Record that generation for `date` has started, so it can no longer change. */
+async function closeDeliveryDate(areaId, date) {
+  const areaDoc = await findAreaDocByIdOrSlug(areaId);
+  if (!areaDoc) return;
+  const closedThrough = areaDoc.data().manifest_closed_through;
+  if (closedThrough && closedThrough >= date) return;
+  await areaDoc.ref.update({ manifest_closed_through: date });
+}
+
 function cartTargetDateFromSettings(settings, current = dateUtil.now()) {
-  return isAtOrPast(settings.cutoff_time, current)
-    ? dateUtil.dayAfterTomorrow()
-    : dateUtil.tomorrow();
+  return isTomorrowClosed(settings, current)
+    ? current.clone().add(2, 'days').format('YYYY-MM-DD')
+    : current.clone().add(1, 'day').format('YYYY-MM-DD');
 }
 
 async function getCartTargetDate(areaId) {
@@ -124,7 +146,7 @@ async function getCartTargetDate(areaId) {
 
 async function isPastCutoff(areaId) {
   const settings = await getAreaManifestSettings(areaId);
-  return isAtOrPast(settings.cutoff_time);
+  return isTomorrowClosed(settings);
 }
 
 async function getNextDayManifestWindow(areaId) {
@@ -145,6 +167,8 @@ module.exports = {
   minutesFromTime,
   isAtOrPast,
   isExactMinute,
+  isTomorrowClosed,
+  closeDeliveryDate,
   findAreaDocByIdOrSlug,
   settingsFromAreaDoc,
   getAreaManifestSettings,

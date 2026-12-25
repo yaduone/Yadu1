@@ -116,7 +116,7 @@ async function recordPayment(adminId, userId, areaId, { amount, method, notes, p
       method,
       notes: notes || null,
       collected_by_admin_id: adminId,
-      payment_date: payment_date || new Date().toISOString().split('T')[0],
+      payment_date: payment_date || dateUtil.today(),
       created_at: admin.firestore.FieldValue.serverTimestamp(),
     });
 

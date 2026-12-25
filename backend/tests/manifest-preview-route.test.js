@@ -69,7 +69,7 @@ describe('next-day manifest trigger', () => {
     const response = await request(createApp()).post('/api/manifests/trigger');
 
     expect(response.status).toBe(200);
-    expect(mockRunNightlyJob).toHaveBeenCalledWith('area-1');
+    expect(mockRunNightlyJob).toHaveBeenCalledWith('area-1', '2026-05-25');
     expect(mockGenerateLivePreview).not.toHaveBeenCalled();
   });
 });

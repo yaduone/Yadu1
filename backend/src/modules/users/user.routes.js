@@ -4,6 +4,7 @@ const { db } = require('../../config/firebase');
 const { admin: firebaseAdmin } = require('../../config/firebase');
 const { authenticateUser, requireCompleteProfile, authenticateAdmin } = require('../../middleware/auth');
 const { success, badRequest, forbidden, notFound } = require('../../utils/response');
+const { dailyValue } = require('../../utils/milk');
 const { logActivity } = require('../../utils/activityLog');
 const { resolveMapsLink } = require('../../utils/googleMaps');
 const reportService = require('../reports/report.service');
@@ -168,7 +169,8 @@ router.get('/admin/list', authenticateAdmin, async (req, res, next) => {
           milk_type: sub.milk_type,
           quantity_litres: sub.quantity_litres,
           price_per_litre: sub.price_per_litre,
-          daily_value: +(sub.quantity_litres * sub.price_per_litre).toFixed(2),
+          daily_value: dailyValue(sub),
+          delivery_slot: sub.delivery_slot || 'morning',
           status: sub.status,
           start_date: sub.start_date,
           // The delivery date the current status takes effect from — a pause

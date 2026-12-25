@@ -343,7 +343,7 @@ async function toXlsx(statement) {
     status: o.status_label,
     reason: o.reason_label || '',
     milk: o.milk?.label || '',
-    qty: o.milk ? o.milk.quantity_litres : null,
+    qty: o.milk ? o.milk.billed_litres : null,
     rate: o.milk ? o.milk.price_per_litre : null,
     milk_amount: o.milk_amount,
     extras: o.extra_items.map((i) => `${i.product_name} x${i.quantity}${i.unit ? ` ${i.unit}` : ''}`).join(', '),
@@ -364,7 +364,7 @@ async function toXlsx(statement) {
   statement.orders.forEach((o) => {
     if (o.milk) {
       itemRows.push({
-        date: xlDate(o.date), order: o.id, item: o.milk.label, qty: o.milk.quantity_litres, unit: 'L',
+        date: xlDate(o.date), order: o.id, item: o.milk.label, qty: o.milk.billed_litres, unit: 'L',
         rate: o.milk.price_per_litre, amount: o.milk.total, status: o.status_label,
         billed: o.status === 'delivered' ? o.milk.total : 0,
       });

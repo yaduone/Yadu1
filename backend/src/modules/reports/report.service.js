@@ -1,7 +1,7 @@
 const { db } = require('../../config/firebase');
 const dateUtil = require('../../utils/date');
 const manifestSettings = require('../settings/manifestSettings.service');
-const subscriptionLifecycle = require('../subscriptions/subscription.lifecycle');
+const { computeDeliveryRows, milkLitres, summarizeDeliveryRows } = require('../manifests/deliveryRows');
 const orderService = require('../orders/order.service');
 const instantService = require('../instant/instant.service');
 
@@ -98,41 +98,8 @@ async function getAdminDashboard(areaId) {
   // Total users in area
   const usersSnap = await db.collection('users').where('area_id', '==', areaId).get();
 
-  // Tomorrow's totals — compute from active subscriptions + overrides
-  let tomorrowTotalLitres = 0;
-  let tomorrowOrderCount = 0;
-  const milkTypeBreakdown = { cow: 0, buffalo: 0, toned: 0 };
-
-  for (const subDoc of activeSnap.docs) {
-    const sub = subDoc.data();
-    if (!subscriptionLifecycle.isDeliverableOn(sub, targetDate)) continue;
-
-    // Check override
-    const overrideSnap = await db
-      .collection('next_day_overrides')
-      .where('user_id', '==', sub.user_id)
-      .where('date', '==', targetDate)
-      .limit(1)
-      .get();
-
-    let qty = sub.quantity_litres;
-    let skipped = false;
-
-    if (!overrideSnap.empty) {
-      const override = overrideSnap.docs[0].data();
-      if (override.override_type === 'skip') {
-        skipped = true;
-      } else if (override.override_type === 'modify') {
-        qty = override.modified_quantity;
-      }
-    }
-
-    if (!skipped) {
-      tomorrowTotalLitres += qty;
-      tomorrowOrderCount++;
-      milkTypeBreakdown[sub.milk_type] = (milkTypeBreakdown[sub.milk_type] || 0) + qty;
-    }
-  }
+  // Totals for the next open delivery date, by the same rules as its manifest
+  const upcoming = summarizeDeliveryRows(await computeDeliveryRows(areaId, targetDate));
 
   // Revenue this month
   const ordersSnap = await db
@@ -149,31 +116,16 @@ async function getAdminDashboard(areaId) {
     }
   });
 
-  // Product demand (from recent carts)
-  const cartsSnap = await db.collection('carts').where('area_id', '==', areaId).where('date', '==', targetDate).get();
-
-  const productDemand = {};
-  cartsSnap.docs.forEach((doc) => {
-    (doc.data().items || []).forEach((item) => {
-      if (!productDemand[item.product_name]) {
-        productDemand[item.product_name] = 0;
-      }
-      productDemand[item.product_name] += item.quantity;
-    });
-  });
-
   return {
     active_subscriptions: activeSnap.size,
     paused_subscriptions: pausedSnap.size,
     total_users: usersSnap.size,
-    tomorrow_total_litres: tomorrowTotalLitres,
-    tomorrow_order_count: tomorrowOrderCount,
+    tomorrow_total_litres: upcoming.total_milk_litres,
+    tomorrow_order_count: upcoming.total_deliveries,
     target_date: targetDate,
     revenue_this_month: Math.round(revenueThisMonth * 100) / 100,
-    milk_type_breakdown: milkTypeBreakdown,
-    product_demand: Object.entries(productDemand)
-      .map(([product, quantity]) => ({ product, quantity }))
-      .sort((a, b) => b.quantity - a.quantity),
+    milk_type_breakdown: upcoming.milk_type_breakdown,
+    product_demand: upcoming.extra_items.map(({ product_name, quantity }) => ({ product: product_name, quantity })),
   };
 }
 
@@ -204,7 +156,7 @@ async function getDailyStats(areaId, from, to) {
       };
     }
     dailyMap[order.date].orders++;
-    if (order.milk) dailyMap[order.date].milk_litres += order.milk.quantity_litres;
+    dailyMap[order.date].milk_litres += milkLitres(order.milk, order.delivery_slot);
     if (order.status === 'delivered') {
       dailyMap[order.date].amount += order.total_amount;
       dailyMap[order.date].delivered++;

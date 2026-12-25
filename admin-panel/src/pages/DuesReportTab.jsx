@@ -1,5 +1,6 @@
 import { useState, useEffect, useMemo } from 'react';
 import api from '../services/api';
+import { dairyDate } from '../utils/date';
 import SearchField from '../components/SearchField';
 import { matchesSearch } from '../utils/search';
 import { FileText, FileSpreadsheet, FileDown, X, CalendarRange, User, RefreshCw } from 'lucide-react';
@@ -68,7 +69,7 @@ function shortDate(value) {
 }
 
 function presets() {
-  const now = new Date();
+  const now = new Date(`${dairyDate()}T00:00:00`);
   const y = now.getFullYear();
   const m = now.getMonth();
   const today = iso(now);

@@ -13,6 +13,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import api from '../services/api';
+import { dairyDate } from '../utils/date';
 import SearchField from '../components/SearchField';
 import { matchesSearch } from '../utils/search';
 
@@ -39,19 +40,6 @@ const ROW_STATE = {
   no_extras: 'badge badge-gray',
 };
 
-function formatDate(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function tomorrowDate() {
-  const next = new Date();
-  next.setDate(next.getDate() + 1);
-  return formatDate(next);
-}
-
 function money(value) {
   return `Rs.${(Number(value) || 0).toFixed(2)}`;
 }
@@ -61,7 +49,7 @@ function stateLabel(state) {
 }
 
 export default function FlowTestingPage() {
-  const [date, setDate] = useState(tomorrowDate);
+  const [date, setDate] = useState(() => dairyDate(1));
   const [audit, setAudit] = useState(null);
   const [auditLoading, setAuditLoading] = useState(true);
   const [auditError, setAuditError] = useState('');

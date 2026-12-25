@@ -10,6 +10,7 @@ import '../../widgets/app_snackbar.dart';
 import '../../utils/transitions.dart';
 import '../../utils/constants.dart';
 import '../../utils/cart_delivery_copy.dart';
+import '../../utils/milk_pricing.dart';
 import '../../providers/cart_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../models/pending_cart_item.dart';
@@ -152,9 +153,7 @@ class _CartScreenState extends State<CartScreen> {
                                           CrossAxisAlignment.start,
                                       children: [
                                         Text(
-                                          cart.isLocked
-                                              ? 'Day After Tomorrow'
-                                              : "Tomorrow's Cart",
+                                          CartDeliveryCopy.cartTitle(cart.tomorrowStatus),
                                           style: AppType.h1.copyWith(
                                             color: Colors.white,
                                             fontWeight: FontWeight.w900,
@@ -168,7 +167,7 @@ class _CartScreenState extends State<CartScreen> {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          cart.tomorrowStatus!['date'] ?? '',
+                                          CartDeliveryCopy.dateLabel(cart.tomorrowStatus),
                                           style: AppType.caption.copyWith(
                                             color: Colors.white.withValues(
                                               alpha: 0.82,
@@ -209,15 +208,15 @@ class _CartScreenState extends State<CartScreen> {
                               ),
 
                               // ── Locked banner ───────────────────────────
-                              if (cart.isLocked) ...[
+                              if (cart.isPastCutoff) ...[
                                 const SizedBox(height: 14),
-                                _LockedBanner(),
+                                _LockedBanner(status: cart.tomorrowStatus!),
                               ],
 
                               const SizedBox(height: 14),
                               _CartDeliverySummaryCard(
                                 status: cart.tomorrowStatus!,
-                                isLocked: cart.isLocked,
+                                isLocked: cart.isPastCutoff,
                               ),
 
                               const SizedBox(height: 24),
@@ -294,7 +293,9 @@ class _CartScreenState extends State<CartScreen> {
                                             size: 15,
                                           ),
                                     label: Text(
-                                      _skipping ? 'Skipping…' : 'Skip tomorrow',
+                                      _skipping
+                                          ? 'Skipping…'
+                                          : 'Skip ${CartDeliveryCopy.dayInSentence(cart.tomorrowStatus)}',
                                     ),
                                     style: TextButton.styleFrom(
                                       foregroundColor: AppColors.error,
@@ -308,6 +309,7 @@ class _CartScreenState extends State<CartScreen> {
                               if (cart.isSkipped) ...[
                                 const SizedBox(height: 12),
                                 _SkippedCard(
+                                  status: cart.tomorrowStatus,
                                   onRevert: () async {
                                     HapticFeedback.mediumImpact();
                                     final ok = await cart.revertOverride();
@@ -575,7 +577,7 @@ class _CartProfileIncomplete extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Text(
-            'Complete your profile to manage tomorrow\'s cart and deliveries.',
+            'Complete your profile to manage your cart and deliveries.',
             textAlign: TextAlign.center,
             style: AppType.caption.copyWith(
               color: Colors.white.withValues(alpha: 0.75),
@@ -605,6 +607,10 @@ class _CartProfileIncomplete extends StatelessWidget {
 // ── Locked Banner ─────────────────────────────────────────────────────────────
 
 class _LockedBanner extends StatelessWidget {
+  final Map<String, dynamic> status;
+
+  const _LockedBanner({required this.status});
+
   @override
   Widget build(BuildContext context) {
     return Container(
@@ -633,7 +639,7 @@ class _LockedBanner extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Text(
-              "Tomorrow's cart is locked. You're now editing the day after tomorrow.",
+              "Today's cutoff has passed, so tomorrow is closed. You're now editing ${CartDeliveryCopy.dateLabel(status)}.",
               style: AppType.small.copyWith(color: Colors.orange[800]),
             ),
           ),
@@ -796,6 +802,9 @@ class _MilkCardState extends State<_MilkCard> {
       (widget.milk['quantity_litres'] as num?)?.toDouble() ?? 0.5;
   double get _pricePerLitre =>
       (widget.milk['price_per_litre'] as num?)?.toDouble() ?? 0.0;
+  int get _deliveries => MilkPricing.chargedDeliveries(widget.milk);
+  String get _pendingCost =>
+      (_pricePerLitre * _pendingQty * _deliveries).toStringAsFixed(0);
 
   @override
   void initState() {
@@ -851,7 +860,7 @@ class _MilkCardState extends State<_MilkCard> {
                     duration: const Duration(milliseconds: 200),
                     child: _isDirty
                         ? Text(
-                            '${_pendingQty % 1 == 0 ? _pendingQty.toInt() : _pendingQty}L  ·  ₹${(_pricePerLitre * _pendingQty).toStringAsFixed(0)}/day',
+                            '${MilkPricing.quantityLabel(_pendingQty, _deliveries)}  ·  ₹$_pendingCost/day',
                             key: ValueKey(_pendingQty),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -860,7 +869,9 @@ class _MilkCardState extends State<_MilkCard> {
                             ),
                           )
                         : Text(
-                            '₹${widget.milk['price_per_litre']}/L',
+                            _deliveries == 2
+                                ? '₹${widget.milk['price_per_litre']}/L · morning + evening'
+                                : '₹${widget.milk['price_per_litre']}/L',
                             key: const ValueKey('base'),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
@@ -954,7 +965,7 @@ class _MilkCardState extends State<_MilkCard> {
                                     ),
                                   )
                                 : Text(
-                                    'Update · ₹${(_pricePerLitre * _pendingQty).toStringAsFixed(0)}/day',
+                                    'Update · ₹$_pendingCost/day',
                                     style: AppType.small.copyWith(
                                       color: Colors.white,
                                       fontWeight: FontWeight.w700,
@@ -976,9 +987,10 @@ class _MilkCardState extends State<_MilkCard> {
 // ── Skipped Card ──────────────────────────────────────────────────────────────
 
 class _SkippedCard extends StatefulWidget {
-  final VoidCallback onRevert;
+  final Map<String, dynamic>? status;
+  final Future<void> Function() onRevert;
 
-  const _SkippedCard({required this.onRevert});
+  const _SkippedCard({required this.status, required this.onRevert});
 
   @override
   State<_SkippedCard> createState() => _SkippedCardState();
@@ -1013,7 +1025,7 @@ class _SkippedCardState extends State<_SkippedCard> {
           ),
           const SizedBox(height: 4),
           Text(
-            'No delivery scheduled for tomorrow',
+            'No milk delivery for ${CartDeliveryCopy.dayInSentence(widget.status)}',
             style: AppType.small.copyWith(color: AppColors.textSecondary),
           ),
           const SizedBox(height: 16),
@@ -1022,7 +1034,8 @@ class _SkippedCardState extends State<_SkippedCard> {
                 ? null
                 : () async {
                     setState(() => _reverting = true);
-                    widget.onRevert();
+                    await widget.onRevert();
+                    if (mounted) setState(() => _reverting = false);
                   },
             icon: _reverting
                 ? const SizedBox(

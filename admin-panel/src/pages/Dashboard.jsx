@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
+import { DAIRY_TIMEZONE, shortDay } from '../utils/date';
 import {
   BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, PieChart, Pie, Cell, Legend,
@@ -10,8 +11,8 @@ const PIE_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#ef4444'];
 
 const STAT_CONFIG = [
   { key: 'active_subscriptions', label: 'Active Subs',     icon: Users,       color: 'blue'    },
-  { key: 'tomorrow_total_litres', label: "Tomorrow's L",   icon: Droplets,    color: 'emerald',  format: (v) => `${v}L` },
-  { key: 'tomorrow_order_count',  label: 'Orders',         icon: ShoppingCart, color: 'amber'  },
+  { key: 'tomorrow_total_litres', label: 'Litres',        upcoming: true,  icon: Droplets,    color: 'emerald',  format: (v) => `${v}L` },
+  { key: 'tomorrow_order_count',  label: 'Deliveries',     upcoming: true, icon: ShoppingCart, color: 'amber'  },
   { key: 'revenue_this_month',    label: 'Revenue / Mo',   icon: TrendingUp,  color: 'purple',   format: (v) => `₹${v?.toLocaleString('en-IN')}` },
 ];
 STAT_CONFIG.forEach((s) => { if (!s.format) s.format = (v) => v; });
@@ -63,9 +64,7 @@ function DeliverySnapshot({ snapshot, loading }) {
   if (loading) return <div className="card p-5 animate-pulse bg-slate-50 h-40" />;
   if (!snapshot) return null;
 
-  const dateLabel = new Date(snapshot.target_date + 'T00:00:00').toLocaleDateString('en-IN', {
-    weekday: 'short', day: 'numeric', month: 'short',
-  });
+  const dateLabel = shortDay(snapshot.target_date);
 
   const milkEntries = Object.entries(snapshot.milk_type_breakdown).filter(([, qty]) => qty > 0);
 
@@ -201,12 +200,25 @@ export default function Dashboard() {
     );
   }
 
-  const milkData = Object.entries(data.milk_type_breakdown)
+  // The dashboard response is cached for two minutes and the snapshot is not;
+  // reading upcoming figures from one source keeps this page on one date.
+  const upcoming = snapshot
+    ? {
+        target_date: snapshot.target_date,
+        tomorrow_total_litres: snapshot.total_milk_litres,
+        tomorrow_order_count: snapshot.total_deliveries,
+        milk_type_breakdown: snapshot.milk_type_breakdown,
+        product_demand: snapshot.extra_items.map((i) => ({ product: i.product_name, quantity: i.quantity })),
+      }
+    : data;
+  const upcomingLabel = shortDay(upcoming.target_date);
+
+  const milkData = Object.entries(upcoming.milk_type_breakdown)
     .filter(([, v]) => v > 0)
     .map(([name, value]) => ({ name: name.charAt(0).toUpperCase() + name.slice(1), value }));
 
   const today = new Date().toLocaleDateString('en-IN', {
-    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric',
+    weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: DAIRY_TIMEZONE,
   });
 
   return (
@@ -229,8 +241,12 @@ export default function Dashboard() {
 
       {/* Stat cards — 2 col on mobile, 4 col on lg */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
-        {STAT_CONFIG.map(({ key, label, icon, color, format }) => (
-          <StatCard key={key} label={label} value={format(data[key])} icon={icon} color={color} />
+        {STAT_CONFIG.map(({ key, label, icon, color, format, upcoming: isUpcoming }) => (
+          <StatCard
+            key={key}
+            label={isUpcoming ? `${label} · ${upcomingLabel}` : label}
+            value={format(isUpcoming ? upcoming[key] : data[key])}
+            icon={icon} color={color} />
         ))}
       </div>
 
@@ -239,7 +255,7 @@ export default function Dashboard() {
         {milkData.length > 0 && (
           <div className="card p-4 sm:p-5">
             <p className="text-sm font-semibold text-slate-700 mb-0.5">Milk Type Breakdown</p>
-            <p className="text-xs text-slate-400 mb-3 sm:mb-4">Tomorrow's delivery in litres</p>
+            <p className="text-xs text-slate-400 mb-3 sm:mb-4">Litres for {upcomingLabel}</p>
             <ResponsiveContainer width="100%" height={200}>
               <PieChart>
                 <Pie
@@ -265,12 +281,12 @@ export default function Dashboard() {
           </div>
         )}
 
-        {data.product_demand.length > 0 && (
+        {upcoming.product_demand.length > 0 && (
           <div className="card p-4 sm:p-5">
             <p className="text-sm font-semibold text-slate-700 mb-0.5">Product Demand</p>
-            <p className="text-xs text-slate-400 mb-3 sm:mb-4">Tomorrow's extra item orders</p>
+            <p className="text-xs text-slate-400 mb-3 sm:mb-4">Extra items for {upcomingLabel}</p>
             <ResponsiveContainer width="100%" height={200}>
-              <BarChart data={data.product_demand.slice(0, 6)} barSize={22}>
+              <BarChart data={upcoming.product_demand.slice(0, 6)} barSize={22}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#f1f5f9" />
                 <XAxis
                   dataKey="product"
@@ -304,7 +320,7 @@ export default function Dashboard() {
         {[
           { label: 'Total Users',          value: data.total_users,          color: 'text-slate-800' },
           { label: 'Paused',               value: data.paused_subscriptions, color: 'text-amber-600' },
-          { label: 'Extra Products Ordered', value: data.product_demand.reduce((s, p) => s + p.quantity, 0), color: 'text-blue-600' },
+          { label: 'Extra Products Ordered', value: upcoming.product_demand.reduce((s, p) => s + p.quantity, 0), color: 'text-blue-600' },
         ].map(({ label, value, color }) => (
           <div key={label} className="card p-4 sm:p-5 flex sm:block items-center justify-between gap-3">
             <p className="text-xs font-semibold text-slate-400 uppercase tracking-wide leading-tight">{label}</p>

@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
+import { dairyDate } from '../utils/date';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import LiveIndicator from '../components/LiveIndicator';
 import SearchField from '../components/SearchField';
@@ -25,19 +26,6 @@ const ORDER_TABS = [
   { key: 'milk', label: 'Subscription Milk', icon: Milk },
   { key: 'products', label: 'Products', icon: Package },
 ];
-
-function formatDateInput(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function relativeDate(daysFromToday) {
-  const date = new Date();
-  date.setDate(date.getDate() + daysFromToday);
-  return formatDateInput(date);
-}
 
 function getExtras(order) {
   return Array.isArray(order.extra_items) ? order.extra_items : [];
@@ -120,7 +108,7 @@ function buildShareText(selected, activeTab, date) {
 export default function OrdersPage() {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [date, setDate] = useState(() => relativeDate(0));
+  const [date, setDate] = useState(() => dairyDate(0));
   const [statusFilter, setStatusFilter] = useState('');
   const [search, setSearch] = useState('');
   const [selectedOrders, setSelectedOrders] = useState([]);
@@ -259,9 +247,12 @@ export default function OrdersPage() {
     order.milk?.milk_type,
     ...getExtras(order).map((item) => item.name || item.product_name || item.product_id),
   ]));
-  const milkLitres = milkOrders.reduce((sum, o) => sum + (Number(o.milk?.quantity_litres) || 0), 0);
+  const milkLitres = milkOrders.reduce((sum, o) => (
+    // 'Both' customers get the quantity in each slot, as on the manifest.
+    sum + (Number(o.milk?.quantity_litres) || 0) * (o.delivery_slot === 'both' ? 2 : 1)
+  ), 0);
   const productUnits = productOrders.reduce((sum, o) => sum + getExtrasQuantity(o), 0);
-  const today = relativeDate(0);
+  const today = dairyDate(0);
   const canMarkDelivered = date <= today;
   const counts = visibleOrders.reduce((acc, o) => {
     const status = displayStatus(o.status);

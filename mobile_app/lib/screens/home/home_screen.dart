@@ -10,6 +10,8 @@ import '../../theme/instant_theme.dart';
 import '../../widgets/premium_components.dart';
 import '../../widgets/tappable.dart';
 import '../../utils/transitions.dart';
+import '../../utils/cart_delivery_copy.dart';
+import '../../utils/dairy_date.dart';
 import '../../utils/delivery_status.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/subscription_provider.dart';
@@ -453,7 +455,10 @@ class _HomeTabState extends State<_HomeTab>
     SubscriptionProvider sub,
   ) {
     final hasSub = sub.subscription != null;
+    final isPaused = sub.subscription?['status'] == 'paused';
     final isSkipped = cart.isSkipped;
+    final hasMilk = cart.effectiveMilk != null;
+    final day = CartDeliveryCopy.dayInSentence(cart.tomorrowStatus);
     final milkType =
         ((cart.effectiveMilk?['milk_type'] as String?) ??
                 (sub.subscription?['milk_type'] as String?) ??
@@ -513,9 +518,13 @@ class _HomeTabState extends State<_HomeTab>
                       children: [
                         Text(
                           isSkipped
-                              ? 'Delivery paused for tomorrow'
+                              ? 'Milk skipped for $day'
+                              : hasMilk
+                              ? 'Milk scheduled for $day'
+                              : isPaused
+                              ? 'Your subscription is paused'
                               : hasSub
-                              ? 'Tomorrow delivery is ready'
+                              ? 'Your milk plan is set'
                               : 'Start your fresh milk plan',
                           style: AppType.h3.copyWith(
                             color: const Color(0xFF082F49),
@@ -526,8 +535,12 @@ class _HomeTabState extends State<_HomeTab>
                         Text(
                           isSkipped
                               ? 'Tap undo skip anytime before cutoff.'
-                              : hasSub
+                              : hasMilk
                               ? 'Fresh ${_milkTypeLabel(milkType)} milk scheduled at your doorstep.'
+                              : isPaused
+                              ? 'Resume it anytime to restart deliveries.'
+                              : hasSub
+                              ? 'No milk is due on the next delivery date yet.'
                               : 'Subscribe and manage daily milk, extras and dues here.',
                           style: AppType.small.copyWith(
                             color: const Color(0xFF57758A),
@@ -609,10 +622,18 @@ class _HomeTabState extends State<_HomeTab>
                       child: _InfoPill(
                         icon: isSkipped
                             ? Icons.event_busy_rounded
+                            : isPaused
+                            ? Icons.pause_circle_outline_rounded
                             : Icons.verified_rounded,
-                        title: isSkipped ? 'Skipped' : 'Active',
+                        title: isSkipped
+                            ? 'Skipped'
+                            : isPaused
+                            ? 'Paused'
+                            : 'Active',
                         subtitle: 'Status',
-                        color: isSkipped ? AppColors.error : AppColors.success,
+                        color: isSkipped || isPaused
+                            ? AppColors.error
+                            : AppColors.success,
                       ),
                     ),
                   ],
@@ -933,7 +954,7 @@ class _HomeTabState extends State<_HomeTab>
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                DateFormat('EEE, d MMM').format(DateTime.now()),
+                                DateFormat('EEE, d MMM').format(DairyDate.today()),
                                 style: AppType.micro.copyWith(
                                   color: const Color(0xFF5F7F95),
                                   fontWeight: FontWeight.w600,
@@ -1725,7 +1746,7 @@ class _QuickActionsGridState extends State<_QuickActionsGrid> {
       children: [
         _QuickActionTile(
           icon: isSkipped ? Icons.replay_rounded : Icons.event_busy_rounded,
-          label: isSkipped ? 'Undo\nSkip' : 'Skip\nTomorrow',
+          label: isSkipped ? 'Undo\nSkip' : 'Skip\n${CartDeliveryCopy.dayLabel(widget.cart.tomorrowStatus)}',
           color: isSkipped ? AppColors.success : AppColors.error,
           isLoading: _skipping,
           onTap: () async {
@@ -1880,8 +1901,7 @@ class _QuickCalendarState extends State<_QuickCalendar> {
   static final _dateFmt = DateFormat('yyyy-MM-dd');
 
   void _recompute() {
-    final today = DateTime.now();
-    _todayNorm = DateTime(today.year, today.month, today.day);
+    _todayNorm = DairyDate.today();
     _statusMap = {};
     for (final o in widget.orders) {
       final date = o['date'] as String?;

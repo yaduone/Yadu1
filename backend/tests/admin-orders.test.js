@@ -36,6 +36,7 @@ jest.mock('../src/modules/settings/manifestSettings.service', () => ({
   getAreaManifestSettings: async (areaId) => ({ area_id: areaId, cutoff_time: '21:00', generation_time: '23:00', timezone: 'Asia/Kolkata' }),
   cartTargetDateFromSettings: () => mockGetCartTargetDate.__current,
   isAtOrPast: () => false,
+  isTomorrowClosed: () => false,
 }));
 
 jest.mock('../src/modules/notifications/notification.service', () => mockNotify);

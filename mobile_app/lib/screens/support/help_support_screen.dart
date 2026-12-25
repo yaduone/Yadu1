@@ -39,7 +39,7 @@ class HelpSupportScreen extends StatelessWidget {
               ),
               _Faq(
                 q: 'Can I change my milk quantity for tomorrow?',
-                a: 'Yes. Open the Home screen and modify your cart quantity before 9:00 PM IST. Changes made after the cutoff will apply to the day after tomorrow.',
+                a: 'Yes. Open the Home screen and modify your cart quantity before your area\'s daily cutoff (usually 9:00 PM IST). After the cutoff, your cart moves to the day after tomorrow. The cart always shows the date you are editing.',
               ),
               _Faq(
                 q: 'How do I pause or cancel my subscription?',
@@ -62,7 +62,7 @@ class HelpSupportScreen extends StatelessWidget {
             faqs: [
               _Faq(
                 q: 'What is the order cutoff time?',
-                a: 'All cart changes — adding, updating, or removing extra products — must be made before 9:00 PM IST. Orders are finalised by the nightly processing job at approximately 11:00 PM IST.',
+                a: 'All cart changes — adding, updating, or removing extra products — must be made before your area\'s daily cutoff, usually 9:00 PM IST. Orders are finalised later that night, usually around 11:00 PM IST.',
               ),
               _Faq(
                 q: 'When will my order be confirmed?',

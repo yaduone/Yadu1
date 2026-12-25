@@ -100,7 +100,9 @@ function formatAddress(address) {
 
 function describeMilk(milk) {
   if (!milk) return null;
-  return `${milk.quantity_litres}L ${MILK_LABELS[milk.milk_type] || milk.milk_type}`;
+  // 'Both' orders are charged for the morning and the evening delivery.
+  const twice = milk.deliveries === 2 ? ' × 2' : '';
+  return `${milk.quantity_litres}L${twice} ${MILK_LABELS[milk.milk_type] || milk.milk_type}`;
 }
 
 /**

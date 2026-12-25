@@ -1,5 +1,6 @@
 const express = require('express');
 const router = express.Router();
+const moment = require('moment-timezone');
 const manifestService = require('./manifest.service');
 const { runNightlyJob } = require('../../jobs/nightlyManifest');
 const { authenticateAdmin } = require('../../middleware/auth');
@@ -67,7 +68,7 @@ router.post('/trigger', authenticateAdmin, async (req, res, next) => {
       return success(res, previewStatus, 'Manifest preview generated from current cart contents');
     }
 
-    await runNightlyJob(req.admin.areaId);
+    await runNightlyJob(req.admin.areaId, window.deliveryDate);
     const status = await manifestService.getNextDayStatus(req.admin.areaId);
     return success(res, status, 'Manifest generated successfully');
   } catch (err) {
@@ -75,14 +76,17 @@ router.post('/trigger', authenticateAdmin, async (req, res, next) => {
   }
 });
 
-// POST /api/manifests/regenerate — Admin: regenerate a manifest for a past date only
+// POST /api/manifests/regenerate — Admin: regenerate a manifest for today or a past date.
+// If today was never generated, its orders are created first.
 // Gate: date must be today or earlier (never tomorrow or future)
 router.post('/regenerate', authenticateAdmin, async (req, res, next) => {
   try {
     const { date } = req.body;
-    if (!date) return badRequest(res, 'date is required (YYYY-MM-DD)');
+    if (typeof date !== 'string' || !moment(date, 'YYYY-MM-DD', true).isValid()) {
+      return badRequest(res, 'date must be a valid date in YYYY-MM-DD format');
+    }
 
-    const today = dateUtil.today();
+    const { areaId } = req.admin;
     const tomorrow = dateUtil.tomorrow();
 
     if (date >= tomorrow) {
@@ -92,7 +96,17 @@ router.post('/regenerate', authenticateAdmin, async (req, res, next) => {
       );
     }
 
-    const manifest = await manifestService.generateManifest(req.admin.areaId, date, req.admin.adminId);
+    if (!(await manifestService.hasFinalManifest(areaId, date))) {
+      if (date === dateUtil.today()) {
+        // Building from orders alone would produce an empty route sheet when
+        // the nightly run was missed.
+        await runNightlyJob(areaId, date);
+      } else if (!(await manifestService.hasOrders(areaId, date))) {
+        return notFound(res, `No deliveries were generated for ${date}, so there is no manifest to rebuild.`);
+      }
+    }
+
+    const manifest = await manifestService.generateManifest(areaId, date, req.admin.adminId);
     return success(res, { manifest }, `Manifest regenerated for ${date}`);
   } catch (err) {
     next(err);

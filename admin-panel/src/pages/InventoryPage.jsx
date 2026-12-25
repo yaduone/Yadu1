@@ -1,5 +1,6 @@
 import { createElement, useCallback, useEffect, useMemo, useState } from 'react';
 import api from '../services/api';
+import { dairyDate } from '../utils/date';
 import SearchField from '../components/SearchField';
 import { matchesSearch } from '../utils/search';
 import {
@@ -12,17 +13,13 @@ const EMPTY_VENDOR = {
   name: '', contact_person: '', phone: '', email: '', address: '', notes: '',
 };
 
-function today() {
-  return new Date().toLocaleDateString('en-CA');
-}
-
 function emptyPurchase() {
   return {
     product_id: '',
     vendor_id: '',
     quantity: '',
     amount_paid: '',
-    purchased_on: today(),
+    purchased_on: dairyDate(),
     notes: '',
   };
 }

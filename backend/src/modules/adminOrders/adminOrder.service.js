@@ -12,6 +12,7 @@
 const { db, admin } = require('../../config/firebase');
 const manifestSettings = require('../settings/manifestSettings.service');
 const cartService = require('../cart/cart.service');
+const { resolveTargetDate } = require('../cart/targetDate');
 const tomorrowService = require('../cart/tomorrow.service');
 const subscriptionService = require('../subscriptions/subscription.service');
 const subscriptionLifecycle = require('../subscriptions/subscription.lifecycle');
@@ -21,6 +22,7 @@ const notificationService = require('../notifications/notification.service');
 const dateUtil = require('../../utils/date');
 const { isValidQuantity } = require('../../utils/validators');
 const { logActivity } = require('../../utils/activityLog');
+const { dailyValue } = require('../../utils/milk');
 
 const MAX_LINES_PER_ORDER = 30;
 const MAX_UNITS_PER_LINE = 50;
@@ -86,25 +88,6 @@ function validateUnits(quantity, { allowZero = false } = {}) {
   }
 }
 
-/**
- * The delivery date the admin was looking at must still be the one a change
- * lands on. If the area cutoff passed while the page was open, the next open
- * date has rolled forward; applying the change silently to a different day
- * would surprise both the admin and the customer, so it is refused with the
- * new date instead.
- */
-async function resolveTargetDate(areaId, expectedDate) {
-  const targetDate = await manifestSettings.getCartTargetDate(areaId);
-  if (expectedDate && expectedDate !== targetDate) {
-    throw httpError(
-      `The cutoff has passed — the next open delivery date is now ${targetDate}. Review the order and submit again.`,
-      409,
-      { code: 'TARGET_DATE_CHANGED', details: { target_date: targetDate } }
-    );
-  }
-  return targetDate;
-}
-
 function serializeTimestamp(value) {
   if (!value) return null;
   if (value.toDate) return value.toDate().toISOString();
@@ -119,7 +102,7 @@ function serializeSubscription(sub) {
     quantity_litres: sub.quantity_litres,
     price_per_litre: sub.price_per_litre,
     price_overridden: !!sub.price_overridden,
-    daily_value: +(Number(sub.quantity_litres) * Number(sub.price_per_litre)).toFixed(2),
+    daily_value: dailyValue(sub),
     delivery_slot: sub.delivery_slot || 'morning',
     status: sub.status,
     start_date: sub.start_date || null,
@@ -203,7 +186,7 @@ async function getCustomerOverview(adminCtx, userId) {
       today: dateUtil.today(),
       cutoff_time: settings.cutoff_time,
       generation_time: settings.generation_time,
-      is_past_cutoff: manifestSettings.isAtOrPast(settings.cutoff_time),
+      is_past_cutoff: manifestSettings.isTomorrowClosed(settings),
       timezone: settings.timezone,
     },
     subscription: serializeSubscription(subscription),
@@ -494,7 +477,7 @@ async function changeNextDelivery(adminCtx, userId, { action, quantity_litres, e
   let status;
   if (action === 'skip') {
     if (before.is_skipped) throw httpError(`The delivery on ${date} is already skipped`, 400);
-    status = await tomorrowService.skipTomorrow(user.id, sub.id, user.area_id);
+    status = await tomorrowService.skipTomorrow(user.id, sub.id, user.area_id, date);
   } else if (action === 'modify') {
     if (!isValidQuantity(quantity_litres)) {
       throw httpError('Quantity must be 0.5-10 litres in 0.5L increments', 400);
@@ -502,18 +485,10 @@ async function changeNextDelivery(adminCtx, userId, { action, quantity_litres, e
     if (!before.is_skipped && before.effective_milk?.quantity_litres === quantity_litres) {
       throw httpError(`The delivery on ${date} is already ${quantity_litres}L`, 400);
     }
-    status = await tomorrowService.modifyTomorrow(user.id, sub.id, user.area_id, quantity_litres);
+    status = await tomorrowService.modifyTomorrow(user.id, sub.id, user.area_id, quantity_litres, date);
   } else {
     if (!before.override) throw httpError(`The delivery on ${date} already follows the regular subscription`, 400);
-    status = await tomorrowService.revertOverride(user.id, user.area_id);
-  }
-
-  // The tomorrow service resolves its own target date; make sure it agreed.
-  if (status.date !== date) {
-    throw httpError('The cutoff passed while saving. Refresh and review the next delivery.', 409, {
-      code: 'TARGET_DATE_CHANGED',
-      details: { target_date: status.date },
-    });
+    status = await tomorrowService.revertOverride(user.id, user.area_id, date);
   }
 
   try {

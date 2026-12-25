@@ -212,7 +212,7 @@ function SubscriptionRow({ sub }) {
           {sub.quantity_litres}L {MILK_LABELS[sub.milk_type] || sub.milk_type}
         </Field>
         <Field icon={IndianRupee} label="Daily value">
-          Rs.{sub.daily_value} <span className="text-slate-400">@ Rs.{sub.price_per_litre}/L</span>
+          Rs.{sub.daily_value} <span className="text-slate-400">@ Rs.{sub.price_per_litre}/L{sub.delivery_slot === 'both' && ' × 2 deliveries'}</span>
         </Field>
         <Field icon={CalendarClock} label="Slot">
           {SLOT_LABELS[sub.delivery_slot] || sub.delivery_slot}

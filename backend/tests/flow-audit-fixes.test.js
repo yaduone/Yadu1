@@ -69,6 +69,7 @@ jest.mock('../src/modules/settings/cartCharges.service', () => ({
 
 const mockGenerateManifest = jest.fn().mockResolvedValue({ id: 'manifest-1' });
 jest.mock('../src/modules/manifests/manifest.service', () => ({
+  ...jest.requireActual('../src/modules/manifests/manifest.service'),
   generateManifest: (...args) => mockGenerateManifest(...args),
 }));
 

@@ -340,7 +340,10 @@ class _LogRow extends StatelessWidget {
     final quantity = milk['quantity_litres'];
     final price = milk['price_per_litre'] as num?;
 
-    if (quantity != null) details.add('${_formatValue(quantity)} L');
+    if (quantity != null) {
+      final twice = milk['deliveries'] == 2 ? ' × 2 (morning + evening)' : '';
+      details.add('${_formatValue(quantity)} L$twice');
+    }
     if (price != null) details.add('${_money(price)} / L');
 
     return details.isEmpty ? 'Milk details unavailable' : details.join(' at ');
