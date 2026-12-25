@@ -4,6 +4,7 @@ import SearchField from '../components/SearchField';
 import LiveIndicator from '../components/LiveIndicator';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import { matchesSearch } from '../utils/search';
+import { formatAddress } from '../utils/address';
 import {
   Repeat, Pause, Play, XCircle, Milk, Info, CalendarClock, Droplets, IndianRupee,
 } from 'lucide-react';
@@ -77,7 +78,7 @@ export default function SubscriptionsPage() {
   const filtered = subscriptions.filter((sub) => matchesSearch(search, [
     sub.user?.name,
     sub.user?.phone,
-    sub.user?.address,
+    formatAddress(sub.user?.address),
     sub.milk_type,
     MILK_LABELS[sub.milk_type],
     sub.status,
@@ -179,6 +180,7 @@ function StatTile({ icon: Icon, label, value, tone }) {
 function SubscriptionRow({ sub }) {
   const meta = STATUS_META[sub.status] || STATUS_META.cancelled;
   const StatusIcon = meta.icon;
+  const address = formatAddress(sub.user?.address);
 
   const pausedOn = formatTimestamp(sub.paused_at);
   const cancelledOn = formatTimestamp(sub.cancelled_at);
@@ -196,8 +198,8 @@ function SubscriptionRow({ sub }) {
             )}
           </p>
           {sub.user?.phone && <p className="text-xs text-slate-500">{sub.user.phone}</p>}
-          {sub.user?.address && (
-            <p className="text-xs text-slate-400 truncate max-w-md">{sub.user.address}</p>
+          {address && (
+            <p className="text-xs text-slate-400 truncate max-w-md">{address}</p>
           )}
         </div>
 
