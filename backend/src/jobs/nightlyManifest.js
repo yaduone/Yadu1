@@ -6,14 +6,14 @@ const orderService = require('../modules/orders/order.service');
 const manifestService = require('../modules/manifests/manifest.service');
 const subscriptionLifecycle = require('../modules/subscriptions/subscription.lifecycle');
 const manifestSettings = require('../modules/settings/manifestSettings.service');
+const { milkLine } = require('../utils/milk');
 let lastPastDeliverySweepDate = null;
 
 /**
  * Nightly job: process all areas, create orders, generate manifests.
- * Runs at configured hour (default 11 PM IST).
+ * With an areaId (an admin's manual run) a failure is thrown to the caller.
  */
-async function runNightlyJob(areaId = null) {
-  const deliveryDate = dateUtil.tomorrow();
+async function runNightlyJob(areaId = null, deliveryDate = dateUtil.tomorrow()) {
   console.log(`[CRON] Starting nightly manifest job for delivery date: ${deliveryDate}`);
 
   try {
@@ -42,29 +42,22 @@ async function runNightlyJob(areaId = null) {
     console.log(`[CRON] Nightly job completed for ${deliveryDate}`);
   } catch (err) {
     console.error('[CRON] Fatal error in nightly job:', err);
+    if (areaId) throw err;
   }
 }
 
 // Catch-up bookkeeping for runScheduledManifestCheck (per process).
-// areaId -> delivery date whose final manifest is known to exist.
-const finalizedManifestDates = new Map();
+// "areaId|date" keys whose final manifest is known to exist.
+const finalizedManifests = new Set();
 // Areas whose generation is running right now (a run can outlast a minute).
 const generationInFlight = new Set();
-// areaId -> ms timestamp of the last catch-up attempt that failed.
+// "areaId|date" -> ms timestamp of the last catch-up attempt that failed.
 const lastFailedCatchUpAt = new Map();
 const CATCH_UP_RETRY_MS = 10 * 60 * 1000;
-
-async function hasFinalManifest(areaId, deliveryDate) {
-  const snap = await db
-    .collection('manifests')
-    .where('area_id', '==', areaId)
-    .where('date', '==', deliveryDate)
-    .limit(1)
-    .get();
-  if (snap.empty) return false;
-  const manifest = snap.docs[0].data();
-  return manifest.status !== 'preview' && manifest.is_final !== false;
-}
+// A run missed the whole evening is still generated for today until the
+// morning round begins (7 AM). Later than that an admin decides, by
+// regenerating today's manifest.
+const MORNING_ROUND_START = '07:00';
 
 /**
  * Every-minute scheduler: generate each area's manifest at its configured time.
@@ -73,15 +66,17 @@ async function hasFinalManifest(areaId, deliveryDate) {
  * spans the generation minute used to skip the day entirely — no orders, no
  * manifest, nothing delivered. So for the rest of the evening after the
  * generation time, an area whose final manifest for tomorrow does not exist yet
- * is generated on the next tick (processArea is idempotent).
+ * is generated on the next tick (processArea is idempotent). After midnight the
+ * missed date is today, and it is generated until the morning round starts.
  */
 async function runScheduledManifestCheck() {
   const current = dateUtil.now();
   const currentTime = current.format('HH:mm');
-  const deliveryDate = dateUtil.tomorrow();
+  const today = current.format('YYYY-MM-DD');
+  const tomorrow = current.clone().add(1, 'day').format('YYYY-MM-DD');
+  const beforeMorningRound = !manifestSettings.isAtOrPast(MORNING_ROUND_START, current);
 
   try {
-    const today = dateUtil.today();
     if (lastPastDeliverySweepDate !== today) {
       const markedNotDelivered = await orderService.markPastPendingOrdersNotDelivered();
       lastPastDeliverySweepDate = today;
@@ -96,18 +91,21 @@ async function runScheduledManifestCheck() {
       const label = area.name || areaId;
       const settings = manifestSettings.settingsFromAreaDoc(areaId, area);
       const isScheduledMinute = manifestSettings.isExactMinute(settings.generation_time, current);
-      if (!isScheduledMinute && !manifestSettings.isAtOrPast(settings.generation_time, current)) continue;
+      const isGenerationTime = isScheduledMinute || manifestSettings.isAtOrPast(settings.generation_time, current);
+      if (!isGenerationTime && !beforeMorningRound) continue;
+      const deliveryDate = isGenerationTime ? tomorrow : today;
+      const runKey = `${areaId}|${deliveryDate}`;
       if (generationInFlight.has(areaId)) continue;
 
       if (isScheduledMinute) {
         console.log(`[CRON] ${label} reached manifest time ${currentTime}; delivery date ${deliveryDate}`);
       } else {
-        if (finalizedManifestDates.get(areaId) === deliveryDate) continue;
-        const lastFailure = lastFailedCatchUpAt.get(areaId);
+        if (finalizedManifests.has(runKey)) continue;
+        const lastFailure = lastFailedCatchUpAt.get(runKey);
         if (lastFailure && Date.now() - lastFailure < CATCH_UP_RETRY_MS) continue;
         try {
-          if (await hasFinalManifest(areaId, deliveryDate)) {
-            finalizedManifestDates.set(areaId, deliveryDate);
+          if (await manifestService.hasFinalManifest(areaId, deliveryDate)) {
+            finalizedManifests.add(runKey);
             continue;
           }
         } catch (err) {
@@ -122,11 +120,11 @@ async function runScheduledManifestCheck() {
       generationInFlight.add(areaId);
       try {
         await processArea(areaId, deliveryDate);
-        finalizedManifestDates.set(areaId, deliveryDate);
-        lastFailedCatchUpAt.delete(areaId);
+        finalizedManifests.add(runKey);
+        lastFailedCatchUpAt.delete(runKey);
         console.log(`[CRON] Completed scheduled manifest for ${label}`);
       } catch (err) {
-        lastFailedCatchUpAt.set(areaId, Date.now());
+        lastFailedCatchUpAt.set(runKey, Date.now());
         console.error(`[CRON] Error processing scheduled manifest for ${label}:`, err.message);
       } finally {
         generationInFlight.delete(areaId);
@@ -141,6 +139,9 @@ async function runScheduledManifestCheck() {
  * Process a single area: create orders from subscriptions + carts, then generate manifest.
  */
 async function processArea(areaId, deliveryDate) {
+  // From here on nothing may change this date, whatever the schedule says.
+  await manifestSettings.closeDeliveryDate(areaId, deliveryDate);
+
   // 1. Get this area's subscriptions. Not only `active` ones: a pause or cancel
   // made after the cutoff takes effect the day after tomorrow, so that row is
   // still owed tomorrow's delivery. isDeliverableOn below decides per row.
@@ -185,23 +186,13 @@ async function processArea(areaId, deliveryDate) {
       if (override.override_type === 'skip') {
         isSkipped = true;
       } else if (override.override_type === 'modify') {
-        milk = {
-          milk_type: sub.milk_type,
-          quantity_litres: override.modified_quantity,
-          price_per_litre: sub.price_per_litre,
-          total: override.modified_quantity * sub.price_per_litre,
-        };
+        milk = milkLine({ ...sub, quantity_litres: override.modified_quantity });
       }
     }
 
     // Default milk if no override
     if (!isSkipped && !milk) {
-      milk = {
-        milk_type: sub.milk_type,
-        quantity_litres: sub.quantity_litres,
-        price_per_litre: sub.price_per_litre,
-        total: sub.quantity_litres * sub.price_per_litre,
-      };
+      milk = milkLine(sub);
     }
 
     // Attach slot from subscription (morning / evening / both)

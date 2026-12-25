@@ -5,7 +5,8 @@ const path = require('path');
 const os = require('os');
 const manifestSettings = require('../settings/manifestSettings.service');
 const { logActivity } = require('../../utils/activityLog');
-const subscriptionLifecycle = require('../subscriptions/subscription.lifecycle');
+const dateUtil = require('../../utils/date');
+const { computeDeliveryRows, milkLitres } = require('./deliveryRows');
 
 function serializeManifest(doc) {
   const d = doc.data ? doc.data() : doc;
@@ -81,12 +82,8 @@ async function buildGeneratedOrderRows(areaId, date) {
 
   const routedOrders = ordersSnap.docs.filter((orderDoc) => {
     const order = orderDoc.data();
-    return !(
-      order.status === 'not_delivered' &&
-      order.non_delivery_reason === 'skipped' &&
-      !order.milk &&
-      (order.extra_items || []).length === 0
-    );
+    // Skipped, paused or cancelled down to nothing: kept as history, not routed.
+    return Boolean(order.milk) || (order.extra_items || []).length > 0;
   });
 
   return enrichRowsWithUsers(routedOrders.map((orderDoc) => {
@@ -102,73 +99,8 @@ async function buildGeneratedOrderRows(areaId, date) {
   }));
 }
 
-function milkFromLiveSubscription(subscription, override) {
-  if (override?.override_type === 'skip') return null;
-  const quantity = override?.override_type === 'modify'
-    ? override.modified_quantity
-    : subscription.quantity_litres;
-  return {
-    milk_type: subscription.milk_type,
-    quantity_litres: quantity,
-    price_per_litre: subscription.price_per_litre,
-    total: quantity * subscription.price_per_litre,
-  };
-}
-
 async function buildLivePreviewRows(areaId, date) {
-  const [subscriptionsSnap, cartsSnap, overridesSnap] = await Promise.all([
-    // All statuses: isDeliverableOn keeps a post-cutoff pause/cancel on the
-    // date it does not yet apply to.
-    db.collection('subscriptions').where('area_id', '==', areaId).get(),
-    db.collection('carts').where('area_id', '==', areaId).where('date', '==', date).get(),
-    db.collection('next_day_overrides').where('area_id', '==', areaId).where('date', '==', date).get(),
-  ]);
-
-  const cartsByUser = new Map();
-  cartsSnap.docs.forEach((doc) => {
-    const cart = doc.data();
-    cartsByUser.set(cart.user_id, cart.items || []);
-  });
-  const overridesByUser = new Map();
-  overridesSnap.docs.forEach((doc) => {
-    const override = doc.data();
-    overridesByUser.set(override.user_id, override);
-  });
-
-  const coveredUsers = new Set();
-  const rows = [];
-  subscriptionsSnap.docs.forEach((doc) => {
-    const subscription = doc.data();
-    if (!subscriptionLifecycle.isDeliverableOn(subscription, date)) return;
-
-    const userId = subscription.user_id;
-    const override = overridesByUser.get(userId);
-    const milk = milkFromLiveSubscription(subscription, override);
-    const extraItems = cartsByUser.get(userId) || [];
-    if (!milk && extraItems.length === 0) return;
-
-    coveredUsers.add(userId);
-    rows.push({
-      userId,
-      deliverySlot: subscription.delivery_slot || 'morning',
-      milk,
-      extraItems,
-      totalAmount: (milk?.total || 0) + extraItems.reduce((sum, item) => sum + (Number(item.total) || 0), 0),
-    });
-  });
-
-  cartsByUser.forEach((extraItems, userId) => {
-    if (coveredUsers.has(userId) || extraItems.length === 0) return;
-    rows.push({
-      userId,
-      deliverySlot: 'morning',
-      milk: null,
-      extraItems,
-      totalAmount: extraItems.reduce((sum, item) => sum + (Number(item.total) || 0), 0),
-    });
-  });
-
-  return enrichRowsWithUsers(rows);
+  return enrichRowsWithUsers(await computeDeliveryRows(areaId, date));
 }
 
 /**
@@ -212,11 +144,7 @@ async function saveManifest(areaId, date, generatedBy, orders, { status, source 
 
   // 3. Calculate totals
   const totalUsers = orders.length;
-  const totalMilkLitres = orders.reduce((sum, o) => {
-    if (!o.milk) return sum;
-    // 'both' slot delivers quantity_litres per slot, so count twice
-    return sum + o.milk.quantity_litres * (o.deliverySlot === 'both' ? 2 : 1);
-  }, 0);
+  const totalMilkLitres = orders.reduce((sum, o) => sum + milkLitres(o.milk, o.deliverySlot), 0);
   const extraItemsSummary = aggregateExtraItems(orders);
   const totalExtraItems = extraItemsSummary.reduce((sum, item) => sum + item.quantity, 0);
   const totalAmount = orders.reduce((sum, o) => sum + o.totalAmount, 0);
@@ -258,13 +186,6 @@ async function saveManifest(areaId, date, generatedBy, orders, { status, source 
   fs.unlink(filePath, () => {}); // clean up temp file (fire-and-forget)
 
   // 6. Save/update manifest record
-  const existingSnap = await db
-    .collection('manifests')
-    .where('area_id', '==', areaId)
-    .where('date', '==', date)
-    .limit(1)
-    .get();
-
   const manifestData = {
     area_id: areaId,
     date,
@@ -286,21 +207,43 @@ async function saveManifest(areaId, date, generatedBy, orders, { status, source 
     finalized_at: status === 'ready' ? admin.firestore.FieldValue.serverTimestamp() : null,
   };
 
+  // Decided in a transaction: the nightly job may have saved the final manifest
+  // while this preview was being rendered, and a preview must never replace it.
+  const generatedId = ['delivery', areaId, date].map((part) => encodeURIComponent(part)).join('_');
+  const existingQuery = db
+    .collection('manifests')
+    .where('area_id', '==', areaId)
+    .where('date', '==', date)
+    .limit(1);
   let manifestId;
-  if (existingSnap.empty) {
-    const generatedId = ['delivery', areaId, date].map((part) => encodeURIComponent(part)).join('_');
-    const docRef = db.collection('manifests').doc(generatedId);
-    await docRef.set(manifestData);
-    manifestId = docRef.id;
-  } else {
-    manifestId = existingSnap.docs[0].id;
-    const replacedStoragePath = existingSnap.docs[0].data().pdf_storage_path;
-    await existingSnap.docs[0].ref.update(manifestData);
-    if (status === 'ready' && replacedStoragePath && replacedStoragePath !== storagePath) {
-      bucket.file(replacedStoragePath).delete({ ignoreNotFound: true }).catch((err) => {
-        console.warn('[manifest] Unable to remove superseded preview PDF:', err.message);
-      });
+  let finalManifest = null;
+  let replacedStoragePath = null;
+
+  await db.runTransaction(async (tx) => {
+    finalManifest = null;
+    replacedStoragePath = null;
+    const existingSnap = await tx.get(existingQuery);
+    if (existingSnap.empty) {
+      const docRef = db.collection('manifests').doc(generatedId);
+      manifestId = docRef.id;
+      tx.set(docRef, manifestData);
+      return;
     }
+    const existing = existingSnap.docs[0];
+    manifestId = existing.id;
+    if (status === 'preview' && serializeManifest(existing).is_final) {
+      finalManifest = serializeManifest(existing);
+      return;
+    }
+    replacedStoragePath = existing.data().pdf_storage_path;
+    tx.update(existing.ref, manifestData);
+  });
+
+  if (finalManifest) return finalManifest;
+  if (status === 'ready' && replacedStoragePath && replacedStoragePath !== storagePath) {
+    bucket.file(replacedStoragePath).delete({ ignoreNotFound: true }).catch((err) => {
+      console.warn('[manifest] Unable to remove superseded preview PDF:', err.message);
+    });
   }
 
   const result = {
@@ -361,7 +304,7 @@ function renderOrderRow(doc, order, idx) {
 
   if (order.milk) {
     doc.text(
-      `   Milk: ${order.milk.milk_type} - ${order.milk.quantity_litres}L @ Rs.${order.milk.price_per_litre}/L = Rs.${order.milk.total.toFixed(2)}`
+      `   Milk: ${order.milk.milk_type} - ${order.milk.quantity_litres}L${order.milk.deliveries === 2 ? ' x 2 (morning + evening)' : ''} @ Rs.${order.milk.price_per_litre}/L = Rs.${order.milk.total.toFixed(2)}`
     );
   }
 
@@ -451,7 +394,7 @@ function generatePDF(filePath, data) {
     doc.moveDown(1);
     doc.moveTo(40, doc.y).lineTo(555, doc.y).stroke();
     doc.moveDown(0.5);
-    doc.fontSize(8).text(`Generated: ${new Date().toISOString()}`, { align: 'right' });
+    doc.fontSize(8).text(`Generated: ${dateUtil.now().format('D MMM YYYY, h:mm A')}`, { align: 'right' });
 
     doc.end();
     stream.on('finish', resolve);
@@ -500,6 +443,29 @@ async function getManifestSignedUrl(manifestId, areaId) {
 }
 
 /**
+ * Does the area have a final manifest (not just a preview) for the date?
+ */
+async function hasFinalManifest(areaId, date) {
+  const snap = await db
+    .collection('manifests')
+    .where('area_id', '==', areaId)
+    .where('date', '==', date)
+    .limit(1)
+    .get();
+  return !snap.empty && serializeManifest(snap.docs[0]).is_final;
+}
+
+async function hasOrders(areaId, date) {
+  const snap = await db
+    .collection('orders')
+    .where('area_id', '==', areaId)
+    .where('date', '==', date)
+    .limit(1)
+    .get();
+  return !snap.empty;
+}
+
+/**
  * Get the next-day manifest status for an area.
  * Returns the manifest record if it exists, along with window info.
  */
@@ -534,5 +500,7 @@ module.exports = {
   buildLivePreviewRows,
   listManifests,
   getManifestSignedUrl,
+  hasFinalManifest,
+  hasOrders,
   getNextDayStatus,
 };

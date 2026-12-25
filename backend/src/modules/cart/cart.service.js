@@ -1,5 +1,5 @@
 const { db, admin } = require('../../config/firebase');
-const manifestSettings = require('../settings/manifestSettings.service');
+const { resolveTargetDate } = require('./targetDate');
 const orderService = require('../orders/order.service');
 
 const REQUEST_RECORD_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -157,9 +157,6 @@ function lineItem(product, quantity, extra = {}) {
 }
 
 /**
- * Add an extra product to the target date cart (cartTargetDate — day-after-tomorrow if past cutoff).
- */
-/**
  * Quantities arrive as JSON and may be strings ("2"); `existing.quantity += "2"`
  * would then concatenate into "12" and corrupt the order total.
  */
@@ -172,14 +169,17 @@ function parseUnits(quantity, { allowZero = false } = {}) {
   return units;
 }
 
-async function addItem(userId, areaId, { product_id, quantity: rawQuantity }) {
+/**
+ * Add an extra product to the target date cart (cartTargetDate — day-after-tomorrow if past cutoff).
+ */
+async function addItem(userId, areaId, { product_id, quantity: rawQuantity, expected_date }) {
   if (!product_id || rawQuantity === undefined) {
     throw httpError('product_id and quantity (>= 1) are required', 400);
   }
   const quantity = parseUnits(rawQuantity);
 
   const product = await loadOrderableProduct(product_id);
-  const targetDate = await manifestSettings.getCartTargetDate(areaId);
+  const targetDate = await resolveTargetDate(areaId, expected_date);
 
   await mutateCart(userId, areaId, targetDate, (items) => {
     const existing = items.find((i) => i.product_id === product_id);
@@ -191,19 +191,19 @@ async function addItem(userId, areaId, { product_id, quantity: rawQuantity }) {
     return [...items, lineItem(product, quantity)];
   });
 
-  return { message: 'Item added to cart' };
+  return { message: 'Item added to cart', date: targetDate };
 }
 
 /**
  * Update quantity of an extra product in the target date cart.
  */
-async function updateItem(userId, areaId, { product_id, quantity: rawQuantity }) {
+async function updateItem(userId, areaId, { product_id, quantity: rawQuantity, expected_date }) {
   if (!product_id || rawQuantity === undefined) {
     throw httpError('product_id and quantity are required', 400);
   }
   const quantity = parseUnits(rawQuantity, { allowZero: true });
 
-  const targetDate = await manifestSettings.getCartTargetDate(areaId);
+  const targetDate = await resolveTargetDate(areaId, expected_date);
 
   await mutateCart(userId, areaId, targetDate, (items) => {
     if (items.length === 0) throw httpError('No cart found for target date', 404);
@@ -219,21 +219,21 @@ async function updateItem(userId, areaId, { product_id, quantity: rawQuantity })
     return items;
   });
 
-  return { message: 'Cart updated' };
+  return { message: 'Cart updated', date: targetDate };
 }
 
 /**
  * Remove an extra product from the target date cart.
  */
-async function removeItem(userId, areaId, productId) {
-  const targetDate = await manifestSettings.getCartTargetDate(areaId);
+async function removeItem(userId, areaId, productId, { expected_date } = {}) {
+  const targetDate = await resolveTargetDate(areaId, expected_date);
 
   await mutateCart(userId, areaId, targetDate, (items) => {
     if (items.length === 0) throw httpError('No cart found for target date', 404);
     return items.filter((i) => i.product_id !== productId);
   });
 
-  return { message: 'Item removed from cart' };
+  return { message: 'Item removed from cart', date: targetDate };
 }
 
 module.exports = { addItem, updateItem, removeItem, mutateCart, loadOrderableProduct, lineItem, parseUnits };

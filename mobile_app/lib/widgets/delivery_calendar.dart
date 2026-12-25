@@ -6,6 +6,8 @@ import '../theme/app_typography.dart';
 import '../theme/instant_theme.dart';
 import '../providers/calendar_provider.dart';
 import '../utils/delivery_status.dart';
+import '../utils/dairy_date.dart';
+import '../utils/milk_pricing.dart';
 import 'premium_components.dart';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -41,7 +43,8 @@ class _DeliveryCalendarCardState extends State<DeliveryCalendarCard> {
   @override
   void initState() {
     super.initState();
-    _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+    final today = DairyDate.today();
+    _focusedMonth = DateTime(today.year, today.month);
     _load();
   }
 
@@ -65,9 +68,8 @@ class _DeliveryCalendarCardState extends State<DeliveryCalendarCard> {
   }
 
   void _nextMonth() {
-    final now = DateTime.now();
     final next = DateTime(_focusedMonth.year, _focusedMonth.month + 1);
-    if (next.isAfter(DateTime(now.year, now.month))) return;
+    if (next.isAfter(DairyDate.lastCalendarMonth())) return;
     setState(() => _focusedMonth = next);
     _load();
   }
@@ -92,9 +94,7 @@ class _DeliveryCalendarCardState extends State<DeliveryCalendarCard> {
                 onNext: _nextMonth,
                 onRefresh: () =>
                     cal.loadMonth(_monthKey, forceRefresh: true),
-                canGoNext: DateTime(_focusedMonth.year, _focusedMonth.month + 1)
-                    .isBefore(DateTime(
-                        DateTime.now().year, DateTime.now().month + 1)),
+                canGoNext: _focusedMonth.isBefore(DairyDate.lastCalendarMonth()),
               ),
 
               const SizedBox(height: 12),
@@ -200,7 +200,8 @@ class _CalendarSheetState extends State<_CalendarSheet> {
   @override
   void initState() {
     super.initState();
-    _focusedMonth = DateTime(DateTime.now().year, DateTime.now().month);
+    final today = DairyDate.today();
+    _focusedMonth = DateTime(today.year, today.month);
     _load();
   }
 
@@ -224,9 +225,8 @@ class _CalendarSheetState extends State<_CalendarSheet> {
   }
 
   void _nextMonth() {
-    final now = DateTime.now();
     final next = DateTime(_focusedMonth.year, _focusedMonth.month + 1);
-    if (next.isAfter(DateTime(now.year, now.month))) return;
+    if (next.isAfter(DairyDate.lastCalendarMonth())) return;
     setState(() => _focusedMonth = next);
     _load();
   }
@@ -302,10 +302,8 @@ class _CalendarSheetState extends State<_CalendarSheet> {
                       onNext: _nextMonth,
                       onRefresh: () =>
                           cal.loadMonth(_monthKey, forceRefresh: true),
-                      canGoNext: DateTime(_focusedMonth.year,
-                              _focusedMonth.month + 1)
-                          .isBefore(DateTime(DateTime.now().year,
-                              DateTime.now().month + 1)),
+                      canGoNext:
+                          _focusedMonth.isBefore(DairyDate.lastCalendarMonth()),
                     ),
 
                     const SizedBox(height: 16),
@@ -648,7 +646,7 @@ class _CalendarGrid extends StatelessWidget {
     final firstDay = DateTime(month.year, month.month, 1);
     final daysInMonth = DateUtils.getDaysInMonth(month.year, month.month);
     final startOffset = (firstDay.weekday % 7);
-    final today = DateTime.now();
+    final today = DairyDate.today();
 
     return Column(
       children: [
@@ -1030,7 +1028,7 @@ class _DayDetailSheet extends StatelessWidget {
     final slot = data?['delivery_slot'] as String?;
     final orderId = data?['order_id'] as String?;
     final color = _statusColor;
-    final isFuture = date.isAfter(DateTime.now());
+    final isFuture = date.isAfter(DairyDate.today());
 
     return Container(
       decoration: const BoxDecoration(
@@ -1139,9 +1137,9 @@ class _DayDetailSheet extends StatelessWidget {
                 title:
                     '${(milk['milk_type'] as String? ?? '').toUpperCase()} Milk',
                 subtitle:
-                    '${milk['quantity_litres']}L · ₹${milk['price_per_litre']}/L',
+                    '${MilkPricing.quantityLabel(milk['quantity_litres'] as num, MilkPricing.chargedDeliveries(milk))} · ₹${milk['price_per_litre']}/L',
                 trailing:
-                    '₹${((milk['quantity_litres'] as num) * (milk['price_per_litre'] as num)).toStringAsFixed(0)}',
+                    '₹${((milk['total'] as num?) ?? (milk['quantity_litres'] as num) * (milk['price_per_litre'] as num)).toStringAsFixed(0)}',
               ),
               const SizedBox(height: 10),
             ],

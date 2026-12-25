@@ -1,6 +1,7 @@
 import { createElement, useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../services/api';
+import { dairyMonth } from '../utils/date';
 import SearchField from '../components/SearchField';
 import LocationModal from '../components/LocationModal';
 import LocationLink from '../components/LocationLink';
@@ -56,11 +57,6 @@ const DELIVERY_STATUS = {
     cell: 'bg-red-50 text-red-700 ring-1 ring-red-200',
   },
 };
-const INITIAL_CALENDAR_MONTH = (() => {
-  const now = new Date();
-  return new Date(now.getFullYear(), now.getMonth(), 1);
-})();
-
 const FILTER_CONFIG = [
   { key: 'active',             label: 'Active',           icon: UserCheck,   color: 'text-emerald-600', bg: 'bg-emerald-50', border: 'border-emerald-200' },
   { key: 'paused',             label: 'Paused',           icon: UserMinus,   color: 'text-amber-600',   bg: 'bg-amber-50',   border: 'border-amber-200'   },
@@ -171,7 +167,7 @@ function CartModal({ user, onClose }) {
                         </>
                       )}
                       {!cart.override && (
-                        <span className="font-bold">{cart.effective_milk.quantity_litres}L</span>
+                        <span className="font-bold">{cart.effective_milk.quantity_litres}L{cart.effective_milk.deliveries === 2 && ' × 2'}</span>
                       )}
                       <span className="ml-auto font-bold">₹{cart.effective_milk.total?.toFixed(2)}</span>
                     </div>
@@ -253,7 +249,7 @@ function nonDeliveryReason(entry) {
 }
 
 export function DeliveryCalendarModal({ user, onClose }) {
-  const [focusedMonth, setFocusedMonth] = useState(INITIAL_CALENDAR_MONTH);
+  const [focusedMonth, setFocusedMonth] = useState(() => dairyMonth());
   const [selectedDate, setSelectedDate] = useState('');
   const [result, setResult] = useState({ requestKey: '', data: null, error: '' });
   const requestedMonth = monthKey(focusedMonth);
@@ -285,7 +281,8 @@ export function DeliveryCalendarModal({ user, onClose }) {
     : null;
   const firstOffset = new Date(focusedMonth.getFullYear(), focusedMonth.getMonth(), 1).getDay();
   const daysInMonth = new Date(focusedMonth.getFullYear(), focusedMonth.getMonth() + 1, 0).getDate();
-  const canGoNext = requestedMonth < monthKey(INITIAL_CALENDAR_MONTH);
+  // Deliveries are booked up to the day after tomorrow, which can fall in next month.
+  const canGoNext = requestedMonth < monthKey(dairyMonth(2));
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm animate-fade-in">

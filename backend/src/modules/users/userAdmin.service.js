@@ -6,6 +6,7 @@
  * the customer into one read.
  */
 const { db, admin } = require('../../config/firebase');
+const { dailyValue } = require('../../utils/milk');
 const dueService = require('../dues/due.service');
 const subscriptionService = require('../subscriptions/subscription.service');
 const { logActivity } = require('../../utils/activityLog');
@@ -81,7 +82,7 @@ function subscriptionView(sub) {
     quantity_litres: quantity,
     price_per_litre: price,
     price_overridden: !!sub.price_overridden,
-    daily_value: +(quantity * price).toFixed(2),
+    daily_value: dailyValue(sub),
     delivery_slot: sub.delivery_slot || 'morning',
     status: sub.status,
     start_date: sub.start_date || null,

@@ -17,7 +17,7 @@ router.get('/status', authenticateUser, requireCompleteProfile, async (req, res,
 // POST /api/tomorrow/modify — Modify tomorrow's quantity
 router.post('/modify', authenticateUser, requireCompleteProfile, async (req, res, next) => {
   try {
-    const { modified_quantity } = req.body;
+    const { modified_quantity, expected_date } = req.body;
     if (modified_quantity === undefined) {
       return badRequest(res, 'modified_quantity is required');
     }
@@ -37,9 +37,10 @@ router.post('/modify', authenticateUser, requireCompleteProfile, async (req, res
       req.user.userId,
       sub.id,
       req.user.areaId,
-      modified_quantity
+      modified_quantity,
+      expected_date
     );
-    return success(res, result, 'Tomorrow\'s quantity updated');
+    return success(res, result, `Quantity updated for ${result.date}`);
   } catch (err) {
     next(err);
   }
@@ -58,8 +59,13 @@ router.post('/skip', authenticateUser, requireCompleteProfile, async (req, res, 
     if (subSnap.empty) return badRequest(res, 'No active subscription found');
 
     const sub = subSnap.docs[0];
-    const result = await tomorrowService.skipTomorrow(req.user.userId, sub.id, req.user.areaId);
-    return success(res, result, 'Tomorrow\'s delivery skipped');
+    const result = await tomorrowService.skipTomorrow(
+      req.user.userId,
+      sub.id,
+      req.user.areaId,
+      req.body?.expected_date
+    );
+    return success(res, result, `Delivery skipped for ${result.date}`);
   } catch (err) {
     next(err);
   }
@@ -68,7 +74,11 @@ router.post('/skip', authenticateUser, requireCompleteProfile, async (req, res, 
 // DELETE /api/tomorrow/override — Revert tomorrow's override
 router.delete('/override', authenticateUser, requireCompleteProfile, async (req, res, next) => {
   try {
-    const result = await tomorrowService.revertOverride(req.user.userId, req.user.areaId);
+    const result = await tomorrowService.revertOverride(
+      req.user.userId,
+      req.user.areaId,
+      req.query.expected_date
+    );
     return success(res, result, 'Override reverted to default');
   } catch (err) {
     next(err);

@@ -244,13 +244,17 @@ class SubscriptionProvider extends ChangeNotifier {
     }
   }
 
-  Future<bool> skipTomorrow() async {
+  /// Skips the next open delivery. [expectedDate] is the date the customer was
+  /// asked about; the server refuses if the cutoff has moved it since.
+  Future<bool> skipTomorrow({String? expectedDate}) async {
     if (_subscription == null || _loadingAction != null) return false;
     _loadingAction = 'skip';
     _error = null;
     notifyListeners();
     try {
-      await _api.post('/tomorrow/skip', {});
+      await _api.post('/tomorrow/skip', {
+        if (expectedDate != null) 'expected_date': expectedDate,
+      });
       return true;
     } catch (e) {
       _error = ErrorHandler.message(e);

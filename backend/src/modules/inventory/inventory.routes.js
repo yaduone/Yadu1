@@ -4,6 +4,7 @@ const router = express.Router();
 const { db, admin } = require('../../config/firebase');
 const { authenticateAdmin } = require('../../middleware/auth');
 const { success, badRequest, notFound, created } = require('../../utils/response');
+const dateUtil = require('../../utils/date');
 
 const COLLECTIONS = {
   products: 'inventory_products',
@@ -105,7 +106,7 @@ function vendorFields(body) {
 function parsePurchase(body) {
   const quantity = body.quantity === '' || body.quantity == null ? NaN : Number(body.quantity);
   const amountPaid = body.amount_paid === '' || body.amount_paid == null ? NaN : Number(body.amount_paid);
-  const purchasedOn = cleanString(body.purchased_on) || new Date().toISOString().slice(0, 10);
+  const purchasedOn = cleanString(body.purchased_on) || dateUtil.today();
   return {
     product_id: cleanString(body.product_id),
     vendor_id: cleanString(body.vendor_id),

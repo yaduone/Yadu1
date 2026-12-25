@@ -9,6 +9,10 @@ import '../../widgets/app_snackbar.dart';
 import '../../providers/subscription_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/constants.dart';
+import '../../utils/cart_delivery_copy.dart';
+import '../../utils/dairy_date.dart';
+import '../../utils/milk_pricing.dart';
+import '../../providers/cart_provider.dart';
 
 class SubscriptionScreen extends StatefulWidget {
   const SubscriptionScreen({super.key});
@@ -52,7 +56,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       if (!mounted) return;
       final sub = context.read<SubscriptionProvider>();
       sub.loadPrices(forceRefresh: true);
-      sub.loadEarliestStartDate();
+      // The earliest date moves at the cutoff and at midnight.
+      sub.loadEarliestStartDate(forceRefresh: true);
+      _refreshCart();
     });
   }
 
@@ -213,6 +219,10 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
           final actualQty = (s['quantity_litres'] as num).toDouble();
           final displayQty = _pendingQty ?? actualQty;
           final pricePerLitre = (s['price_per_litre'] as num?)?.toDouble() ?? 0.0;
+          final deliveries =
+              MilkPricing.deliveriesPerDay(s['delivery_slot'] as String?);
+          final dailyCost =
+              (pricePerLitre * displayQty * deliveries).toStringAsFixed(0);
           final isDirty = _pendingQty != null && _pendingQty != actualQty;
 
           return PremiumCard(
@@ -233,13 +243,15 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                             duration: const Duration(milliseconds: 200),
                             child: isDirty
                                 ? Text(
-                                    '${displayQty % 1 == 0 ? displayQty.toInt() : displayQty}L  ·  ₹${(pricePerLitre * displayQty).toStringAsFixed(0)}/day',
+                                    '${MilkPricing.quantityLabel(displayQty, deliveries)}  ·  ₹$dailyCost/day',
                                     key: ValueKey(displayQty),
                                     style: AppType.small
                                         .copyWith(color: AppColors.primary),
                                   )
                                 : Text(
-                                    '₹$pricePerLitre/L',
+                                    deliveries == 2
+                                        ? '₹$pricePerLitre/L · morning + evening'
+                                        : '₹$pricePerLitre/L',
                                     key: const ValueKey('base'),
                                     style: AppType.small.copyWith(
                                         color: AppColors.textSecondary),
@@ -305,6 +317,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                                       : () async {
                                           final ok = await sub
                                               .updateQuantity(_pendingQty!);
+                                          _refreshCart();
                                           if (!context.mounted) return;
                                           if (ok) {
                                             setState(() => _pendingQty = null);
@@ -329,7 +342,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                                               strokeWidth: 2),
                                         )
                                       : Text(
-                                          'Update · ₹${(pricePerLitre * displayQty).toStringAsFixed(0)}/day',
+                                          'Update · ₹$dailyCost/day',
                                           style: AppType.small.copyWith(
                                               color: Colors.white,
                                               fontWeight: FontWeight.w700),
@@ -355,16 +368,29 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 ? null
                 : () async {
                     HapticFeedback.mediumImpact();
+                    // The date asked about is the date sent, even if the
+                    // cutoff passes while the dialog is open.
+                    final status = context.read<CartProvider>().tomorrowStatus;
+                    final dateLabel = CartDeliveryCopy.dateLabel(status);
                     final confirm = await _confirmDialog(
                       context,
-                      'Skip Tomorrow\'s Delivery?',
-                      'Your regular delivery will not be made tomorrow.',
+                      'Skip Delivery?',
+                      status == null
+                          ? 'Your next open delivery will not be made.'
+                          : 'Your milk will not be delivered on $dateLabel.',
                     );
                     if (!confirm || !context.mounted) return;
-                    final ok = await sub.skipTomorrow();
+                    final ok = await sub.skipTomorrow(
+                      expectedDate: status?['date'] as String?,
+                    );
+                    _refreshCart();
                     if (!context.mounted) return;
                     if (ok) {
-                      AppSnackbar.success(context, 'Tomorrow\'s delivery skipped.');
+                      AppSnackbar.success(context,
+                        status == null
+                            ? 'Your next delivery is skipped.'
+                            : 'Delivery skipped for $dateLabel.',
+                      );
                     } else {
                       AppSnackbar.error(context, sub.error ?? 'Failed to skip delivery.');
                     }
@@ -372,7 +398,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
             icon: sub.isSkipping
                 ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
                 : const Icon(Icons.skip_next_rounded),
-            label: Text(sub.isSkipping ? 'Skipping...' : 'Skip Tomorrow'),
+            label: Text(sub.isSkipping ? 'Skipping...'
+                : 'Skip ${CartDeliveryCopy.dayLabel(context.watch<CartProvider>().tomorrowStatus)}'),
           ),
 
         const SizedBox(height: 12),
@@ -391,6 +418,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     );
                     if (!confirm || !context.mounted) return;
                     final ok = await sub.pauseSubscription();
+                    _refreshCart();
                     if (!context.mounted) return;
                     if (ok) {
                       AppSnackbar.success(
@@ -422,6 +450,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 : () async {
                     HapticFeedback.mediumImpact();
                     final ok = await sub.resumeSubscription();
+                    _refreshCart();
                     if (!context.mounted) return;
                     if (ok) {
                       AppSnackbar.success(
@@ -463,6 +492,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   );
                   if (!confirm || !context.mounted) return;
                   final ok = await sub.cancelSubscription();
+                  _refreshCart();
                   if (!context.mounted) return;
                   if (ok) {
                     Navigator.pop(context);
@@ -506,7 +536,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   // ── Create new subscription ──────────────────────────────────
   Widget _buildCreateView(BuildContext context, SubscriptionProvider sub) {
     final earliestDate =
-        sub.earliestStartDate ?? DateTime.now().add(const Duration(days: 1));
+        sub.earliestStartDate ?? DairyDate.today().add(const Duration(days: 1));
     // Discard a stale manual pick made before earliestStartDate finished
     // loading, if it now falls before the real cutoff-aware minimum.
     if (_userPickedStartDate != null &&
@@ -515,7 +545,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
     final startDate = _userPickedStartDate ?? earliestDate;
     final pricePerLitre = sub.priceForMilkType(_selectedMilk);
-    final dailyPrice = _quantity * pricePerLitre;
+    final dailyPrice =
+        _quantity * pricePerLitre * MilkPricing.deliveriesPerDay(_selectedSlot);
     final confirmLabel = sub.isPricesLoading && !sub.pricesLoaded
         ? 'Confirm · Loading price...'
         : 'Confirm · ₹${dailyPrice.toStringAsFixed(0)}/day';
@@ -654,6 +685,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   onChanged: (v) => setState(() => _quantity = v),
                 ),
               ),
+              if (_selectedSlot == 'both') ...[
+                const SizedBox(height: 10),
+                Center(
+                  child: Text(
+                    'Delivered morning and evening: ${MilkPricing.litres(_quantity * 2)}L a day, charged for both deliveries.',
+                    textAlign: TextAlign.center,
+                    style: AppType.small.copyWith(color: AppColors.textSecondary),
+                  ),
+                ),
+              ],
 
               const SizedBox(height: 28),
 
@@ -848,18 +889,24 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     );
   }
 
+  /// Home and Cart show what is due next, which every change here can alter.
+  void _refreshCart() {
+    if (mounted) context.read<CartProvider>().loadTomorrowStatus();
+  }
+
   Future<void> _handleCreate() async {
     HapticFeedback.mediumImpact();
     final sub = context.read<SubscriptionProvider>();
     final startDate = _userPickedStartDate ??
         sub.earliestStartDate ??
-        DateTime.now().add(const Duration(days: 1));
+        DairyDate.today().add(const Duration(days: 1));
     final ok = await sub.createSubscription(
       milkType: _selectedMilk,
       quantity: _quantity,
       startDate: DateFormat('yyyy-MM-dd').format(startDate),
       deliverySlot: _selectedSlot,
     );
+    _refreshCart();
     if (ok && mounted) {
       HapticFeedback.heavyImpact();
       Navigator.pop(context);

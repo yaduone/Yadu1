@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
+import { DAIRY_TIMEZONE, dairyDate } from '../utils/date';
 import SearchField from '../components/SearchField';
 import { matchesSearch } from '../utils/search';
 import { Download, RefreshCw, Clock, CheckCircle, AlertCircle } from 'lucide-react';
@@ -17,8 +18,8 @@ export default function ManifestsPage() {
   const [regenerating, setRegenerating] = useState(false);
   const [regenMsg, setRegenMsg]         = useState('');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  const load = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) setLoading(true);
     try {
       const [nextDayRes, listRes] = await Promise.all([
         api.get('/manifests/next-day'),
@@ -37,13 +38,12 @@ export default function ManifestsPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  // Auto-refresh every 60s to catch the cron running
+  // Refresh quietly every 60s: picks up the final manifest when the nightly run
+  // finishes (a while after it becomes due) and the new date after midnight.
   useEffect(() => {
-    const interval = setInterval(() => {
-      if (nextDay && !nextDay.is_ready) load();
-    }, 60_000);
+    const interval = setInterval(() => load({ silent: true }), 60_000);
     return () => clearInterval(interval);
-  }, [nextDay, load]);
+  }, [load]);
 
   async function handleDownload(id, date) {
     try {
@@ -108,7 +108,7 @@ export default function ManifestsPage() {
   }
 
   // Max selectable date for regenerate = today (not tomorrow or future)
-  const todayStr = new Date().toLocaleDateString('en-CA'); // YYYY-MM-DD in local time
+  const todayStr = dairyDate();
   const hasFinalManifest = nextDay?.manifest?.is_final === true;
   const hasPreviewManifest = Boolean(nextDay?.manifest && !nextDay.manifest.is_final);
   const filteredManifests = manifests.filter((manifest) => matchesSearch(search, [
@@ -163,7 +163,7 @@ export default function ManifestsPage() {
                     <p className="text-sm text-green-700 font-medium">Final manifest ready for download</p>
                     <p className="text-xs text-gray-500">
                       Generated at {nextDay.manifest.generated_at
-                        ? new Date(nextDay.manifest.generated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+                        ? new Date(nextDay.manifest.generated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: DAIRY_TIMEZONE })
                         : '—'}
                       {' · '}{nextDay.manifest.total_users} customers
                       {' · '}{nextDay.manifest.total_milk_litres}L milk
@@ -186,7 +186,7 @@ export default function ManifestsPage() {
                     </p>
                     <p className="text-xs text-gray-500">
                       Generated at {nextDay.manifest.generated_at
-                        ? new Date(nextDay.manifest.generated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' })
+                        ? new Date(nextDay.manifest.generated_at).toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', timeZone: DAIRY_TIMEZONE })
                         : '-'}
                       {' - '}{nextDay.manifest.total_users} customers
                       {' - '}{nextDay.manifest.total_milk_litres}L milk
@@ -201,8 +201,8 @@ export default function ManifestsPage() {
                 ) : nextDay.is_ready && !nextDay.manifest ? (
                   <div className="mt-1">
                     <p className="text-sm text-orange-700">
-                      It's past {nextDay.cron_time} but no manifest was found.
-                      The nightly job may have encountered an error.
+                      The {nextDay.cron_time} generation has not finished yet. If this does not
+                      change in a few minutes, generate it here.
                     </p>
                     {triggerError && <p className="text-xs text-red-600 mt-1">{triggerError}</p>}
                   </div>
@@ -298,7 +298,7 @@ export default function ManifestsPage() {
             </span>
           )}
         </div>
-        <p className="text-xs text-slate-400 mt-2">Only today and past dates can be regenerated.</p>
+        <p className="text-xs text-slate-400 mt-2">Only today and past dates can be regenerated. If today was never generated, its orders are created too.</p>
       </div>
 
       {/* ── Historical Manifests ─────────────────────────────────────────── */}
@@ -334,7 +334,10 @@ export default function ManifestsPage() {
                 <div key={m.id} className="card p-4">
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
-                      <p className="font-bold text-slate-800 text-sm">{m.date}</p>
+                      <p className="font-bold text-slate-800 text-sm">
+                        {m.date}
+                        {!m.is_final && <span className="badge badge-yellow ml-2">Preview only</span>}
+                      </p>
                       <p className="text-xs text-slate-500 mt-0.5">
                         {m.total_users} customers · {m.total_milk_litres}L · ₹{m.total_amount?.toFixed(2)}
                       </p>
@@ -351,7 +354,7 @@ export default function ManifestsPage() {
                       </div>
                       <p className="text-xs text-slate-400 mt-1">
                         {m.generated_at
-                          ? new Date(m.generated_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })
+                          ? new Date(m.generated_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short', timeZone: DAIRY_TIMEZONE })
                           : '—'}
                         {' · '}
                         <span className={`font-medium ${m.generated_by === 'system' ? 'text-blue-600' : 'text-purple-600'}`}>
@@ -391,7 +394,10 @@ export default function ManifestsPage() {
                 <tbody>
                   {filteredManifests.map((m) => (
                     <tr key={m.id}>
-                      <td className="font-semibold text-slate-800">{m.date}</td>
+                      <td className="font-semibold text-slate-800">
+                        {m.date}
+                        {!m.is_final && <span className="badge badge-yellow ml-2">Preview only</span>}
+                      </td>
                       <td className="text-slate-600">{m.total_users}</td>
                       <td className="text-yellow-700 text-xs">
                         {m.morning_users ?? '—'} cust · {m.morning_milk_litres ?? '—'}L
@@ -404,7 +410,7 @@ export default function ManifestsPage() {
                       <td className="font-semibold text-slate-800">₹{m.total_amount?.toFixed(2)}</td>
                       <td className="text-xs text-slate-500">
                         {m.generated_at
-                          ? new Date(m.generated_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short' })
+                          ? new Date(m.generated_at).toLocaleString('en-IN', { dateStyle: 'short', timeStyle: 'short', timeZone: DAIRY_TIMEZONE })
                           : '—'}
                       </td>
                       <td>

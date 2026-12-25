@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import api from '../services/api';
+import { dairyDate } from '../utils/date';
 import {
   XAxis, YAxis, CartesianGrid, Tooltip,
   ResponsiveContainer, AreaChart, Area,
@@ -23,10 +24,8 @@ const CustomTooltip = ({ active, payload, label }) => {
 export default function ReportsPage() {
   const [stats, setStats]     = useState([]);
   const [loading, setLoading] = useState(true);
-  const today = new Date().toISOString().split('T')[0];
-  const thirtyDaysAgo = new Date(Date.now() - 30 * 86400000).toISOString().split('T')[0];
-  const [from, setFrom] = useState(thirtyDaysAgo);
-  const [to, setTo]     = useState(today);
+  const [from, setFrom] = useState(() => dairyDate(-30));
+  const [to, setTo]     = useState(() => dairyDate());
 
   function loadStats() {
     setLoading(true);

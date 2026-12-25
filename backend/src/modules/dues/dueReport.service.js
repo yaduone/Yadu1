@@ -21,6 +21,7 @@
 
 const moment = require('moment-timezone');
 const { db } = require('../../config/firebase');
+const { billedLitres } = require('../../utils/milk');
 const config = require('../../config');
 const dateUtil = require('../../utils/date');
 
@@ -131,7 +132,8 @@ function effectiveOrderStatus(order, today) {
 function describeMilk(milk) {
   if (!milk) return null;
   const label = MILK_LABELS[milk.milk_type] || milk.milk_type || 'Milk';
-  return `${label} ${Number(milk.quantity_litres) || 0}L @ ${money(milk.price_per_litre)}/L`;
+  const twice = Number(milk.deliveries) === 2 ? ' x 2 (morning + evening)' : '';
+  return `${label} ${Number(milk.quantity_litres) || 0}L${twice} @ ${money(milk.price_per_litre)}/L`;
 }
 
 function describeExtra(item) {
@@ -165,6 +167,9 @@ function normalizeOrder(id, order, today) {
       milk_type: milk.milk_type || null,
       label: MILK_LABELS[milk.milk_type] || milk.milk_type || 'Milk',
       quantity_litres: Number(milk.quantity_litres) || 0,
+      deliveries: Number(milk.deliveries) || 1,
+      // quantity x deliveries: the litres the amount was charged for
+      billed_litres: billedLitres(milk),
       price_per_litre: money(milk.price_per_litre),
       total: milkAmount,
     } : null,
@@ -418,7 +423,7 @@ function buildStatement({
       orders_delivered: delivered.length,
       orders_not_delivered: periodOrders.filter((o) => ['not_delivered', 'cancelled', 'skipped'].includes(o.status)).length,
       orders_pending: periodOrders.filter((o) => o.status === 'pending').length,
-      milk_litres_delivered: Math.round(delivered.reduce((s, o) => s + (o.milk?.quantity_litres || 0), 0) * 1000) / 1000,
+      milk_litres_delivered: Math.round(delivered.reduce((s, o) => s + (o.milk?.billed_litres || 0), 0) * 1000) / 1000,
       milk_amount: money(delivered.reduce((s, o) => s + o.milk_amount, 0)),
       extras_amount: money(delivered.reduce((s, o) => s + o.extras_amount, 0)),
       payments_count: periodPayments.length,

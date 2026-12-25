@@ -76,6 +76,8 @@ class CartProvider extends ChangeNotifier {
 
   Map<String, dynamic>? get effectiveMilk => _tomorrowStatus?['effective_milk'];
   bool get isSkipped => _tomorrowStatus?['is_skipped'] == true;
+  /// Tomorrow is closed, so the cart is for the day after.
+  bool get isPastCutoff => _tomorrowStatus?['is_past_cutoff'] == true;
   bool get isLocked => _tomorrowStatus?['is_locked'] == true;
 
   List<dynamic> _products = [];
@@ -115,14 +117,18 @@ class CartProvider extends ChangeNotifier {
     return _tomorrowStatusLoadFuture!;
   }
 
-  Future<void> _loadTomorrowStatus() async {
+  Future<void> _loadTomorrowStatus({bool keepPending = false}) async {
     _isLoading = true;
     _error = null;
     notifyListeners();
     try {
       final res = await _api.get('/tomorrow/status');
       _tomorrowStatus = res['data'];
-      await _restorePendingFromCache();
+      if (keepPending) {
+        _persistPendingCart();
+      } else {
+        await _restorePendingFromCache();
+      }
     } catch (e) {
       _error = ErrorHandler.message(e);
     } finally {
@@ -130,6 +136,28 @@ class CartProvider extends ChangeNotifier {
       _tomorrowStatusLoadFuture = null;
       notifyListeners();
     }
+  }
+
+  /// The delivery date the customer is looking at. Sent with every change so
+  /// the server refuses it (409) if the cutoff has since moved the date,
+  /// instead of quietly applying it to another day.
+  String? get _shownDate => _tomorrowStatus?['date'] as String?;
+
+  Map<String, dynamic> _forShownDate(Map<String, dynamic> body) => {
+    ...body,
+    if (_shownDate != null) 'expected_date': _shownDate,
+  };
+
+  String _pathForShownDate(String path) =>
+      _shownDate == null ? path : '$path?expected_date=$_shownDate';
+
+  /// Records a failed change. When the delivery date has moved, the new date is
+  /// loaded so the screen shows it; unconfirmed items are kept for review.
+  Future<void> _handleChangeError(Object e) async {
+    if (e is ApiException && e.statusCode == 409) {
+      await _loadTomorrowStatus(keepPending: true);
+    }
+    _error = ErrorHandler.message(e);
   }
 
   // ── Local pending-cart persistence ──────────────────────────────────────────
@@ -211,14 +239,14 @@ class CartProvider extends ChangeNotifier {
 
   Future<bool> modifyQuantity(double quantity) async {
     try {
-      final res = await _api.post('/tomorrow/modify', {
+      final res = await _api.post('/tomorrow/modify', _forShownDate({
         'modified_quantity': quantity,
-      });
+      }));
       _tomorrowStatus = res['data'];
       notifyListeners();
       return true;
     } catch (e) {
-      _error = ErrorHandler.message(e);
+      await _handleChangeError(e);
       notifyListeners();
       return false;
     }
@@ -226,12 +254,12 @@ class CartProvider extends ChangeNotifier {
 
   Future<bool> skipTomorrow() async {
     try {
-      final res = await _api.post('/tomorrow/skip', {});
+      final res = await _api.post('/tomorrow/skip', _forShownDate({}));
       _tomorrowStatus = res['data'];
       notifyListeners();
       return true;
     } catch (e) {
-      _error = ErrorHandler.message(e);
+      await _handleChangeError(e);
       notifyListeners();
       return false;
     }
@@ -239,12 +267,12 @@ class CartProvider extends ChangeNotifier {
 
   Future<bool> revertOverride() async {
     try {
-      final res = await _api.delete('/tomorrow/override');
+      final res = await _api.delete(_pathForShownDate('/tomorrow/override'));
       _tomorrowStatus = res['data'];
       notifyListeners();
       return true;
     } catch (e) {
-      _error = ErrorHandler.message(e);
+      await _handleChangeError(e);
       notifyListeners();
       return false;
     }
@@ -311,16 +339,18 @@ class CartProvider extends ChangeNotifier {
     final confirmed = <String>[];
     try {
       for (final item in List<PendingCartItem>.from(_pendingCartItems)) {
-        final res = await _api.post('/cart/tomorrow/add-item', {
+        final res = await _api.post('/cart/tomorrow/add-item', _forShownDate({
           'product_id': item.productId,
           'quantity': item.quantity,
-        });
+        }));
         _tomorrowStatus = res['data'];
         confirmed.add(item.productId);
       }
       return true;
     } catch (e) {
-      _error = ErrorHandler.message(e);
+      // Drop what was accepted first, so a reload cannot save it as pending.
+      _pendingCartItems.removeWhere((i) => confirmed.contains(i.productId));
+      await _handleChangeError(e);
       return false;
     } finally {
       _pendingCartItems.removeWhere((i) => confirmed.contains(i.productId));
@@ -332,15 +362,15 @@ class CartProvider extends ChangeNotifier {
   /// Add item directly to confirmed cart (legacy method, kept for compatibility)
   Future<bool> addItem(String productId, int quantity) async {
     try {
-      final res = await _api.post('/cart/tomorrow/add-item', {
+      final res = await _api.post('/cart/tomorrow/add-item', _forShownDate({
         'product_id': productId,
         'quantity': quantity,
-      });
+      }));
       _tomorrowStatus = res['data'];
       notifyListeners();
       return true;
     } catch (e) {
-      _error = ErrorHandler.message(e);
+      await _handleChangeError(e);
       notifyListeners();
       return false;
     }
@@ -349,14 +379,16 @@ class CartProvider extends ChangeNotifier {
   /// Remove item from confirmed cart on the server
   Future<bool> removeItem(String productId) async {
     try {
-      final res = await _api.delete('/cart/tomorrow/remove-item/$productId');
+      final res = await _api.delete(
+        _pathForShownDate('/cart/tomorrow/remove-item/$productId'),
+      );
       _tomorrowStatus = res['data'];
       
       // If user removes a confirmed item, show the confirm button again
       notifyListeners();
       return true;
     } catch (e) {
-      _error = ErrorHandler.message(e);
+      await _handleChangeError(e);
       notifyListeners();
       return false;
     }

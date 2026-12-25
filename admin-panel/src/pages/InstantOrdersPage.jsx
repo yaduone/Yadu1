@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
+import { dairyDate } from '../utils/date';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import LiveIndicator from '../components/LiveIndicator';
 import SearchField from '../components/SearchField';
@@ -81,13 +82,6 @@ const TABS = [
   { key: 'settings', label: 'Delivery Window', icon: Settings },
 ];
 
-function formatDateInput(date) {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, '0');
-  const day = String(date.getDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
 function money(amount) {
   return `Rs.${(Number(amount) || 0).toFixed(2)}`;
 }
@@ -123,7 +117,7 @@ function CodBadge() {
 
 export default function InstantOrdersPage() {
   const [activeTab, setActiveTab] = useState('orders');
-  const today = formatDateInput(new Date());
+  const today = dairyDate();
 
   // Orders state
   const [orders, setOrders] = useState([]);

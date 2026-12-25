@@ -1,4 +1,5 @@
 const { db, admin } = require('../../config/firebase');
+const { dailyValue: milkDailyValue, deliveriesPerDay } = require('../../utils/milk');
 const { isValidMilkType, isValidQuantity, isValidSlot } = require('../../utils/validators');
 const manifestSettings = require('../settings/manifestSettings.service');
 const notificationService = require('../notifications/notification.service');
@@ -322,6 +323,10 @@ async function resumeSubscription(subscriptionId, userId, { actor = USER_ACTOR }
     updated_at: admin.firestore.FieldValue.serverTimestamp(),
   });
 
+  // First delivery the customer will see: never before the open date, nor before
+  // a subscription that has not started yet.
+  const startsLater = Boolean(data.start_date && data.start_date > openDate);
+  const resumesOn = startsLater ? data.start_date : openDate;
   const pauseUndone = effectiveFrom !== openDate;
 
   await auditSubscriptionChange('subscription.resumed', {
@@ -334,7 +339,7 @@ async function resumeSubscription(subscriptionId, userId, { actor = USER_ACTOR }
   await notifySubscriptionChange(userId, data.area_id, {
     title: 'Subscription Resumed',
     action: 'resumed',
-    changeDescription: pauseUndone
+    changeDescription: pauseUndone && !startsLater
       ? changeCopy(
         actor,
         'Your regular deliveries continue without a break.',
@@ -342,15 +347,15 @@ async function resumeSubscription(subscriptionId, userId, { actor = USER_ACTOR }
       )
       : changeCopy(
         actor,
-        `Your regular deliveries resume from ${openDate}.`,
-        `Your dairy has resumed your regular deliveries from ${openDate}.`
+        `Your regular deliveries resume from ${resumesOn}.`,
+        `Your dairy has resumed your regular deliveries from ${resumesOn}.`
       ),
-    details: { status: STATUSES.ACTIVE, effective_from: openDate },
+    details: { status: STATUSES.ACTIVE, effective_from: resumesOn },
   });
 
-  // The client shows "resumes from <date>": report the first open date, which
-  // is correct in both cases (an undone pause also delivers on it).
-  return { id: subscriptionId, status: STATUSES.ACTIVE, effective_from: openDate };
+  // The client shows "resumes from <date>": report the first delivery,
+  // which is correct for an undone pause too.
+  return { id: subscriptionId, status: STATUSES.ACTIVE, effective_from: resumesOn };
 }
 
 /**
@@ -676,9 +681,10 @@ async function listByArea(areaId, { status, page = 1, limit = 20 }) {
 
     const quantity = Number(data.quantity_litres) || 0;
     const price = Number(data.price_per_litre) || 0;
+    const value = milkDailyValue(data);
     if (data.status === STATUSES.ACTIVE) {
-      dailyLitres += quantity;
-      dailyValue += quantity * price;
+      dailyLitres += quantity * deliveriesPerDay(data.delivery_slot);
+      dailyValue += value;
     }
 
     return {
@@ -687,7 +693,7 @@ async function listByArea(areaId, { status, page = 1, limit = 20 }) {
       milk_type: data.milk_type,
       quantity_litres: quantity,
       price_per_litre: price,
-      daily_value: +(quantity * price).toFixed(2),
+      daily_value: value,
       delivery_slot: data.delivery_slot || 'morning',
       status: data.status,
       start_date: data.start_date || null,

@@ -33,6 +33,8 @@ jest.mock('../src/modules/settings/manifestSettings.service', () => ({
   getAreaManifestSettings: jest.fn(),
   isExactMinute: jest.fn(),
   isAtOrPast: jest.fn(),
+  isTomorrowClosed: jest.fn(),
+  closeDeliveryDate: jest.fn().mockResolvedValue(undefined),
   cartTargetDateFromSettings: jest.fn(),
 }));
 

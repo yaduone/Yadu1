@@ -489,7 +489,7 @@ function ProductsPanel({ overview, catalog, onSaved, onError }) {
             {committed.map((order) => (
               <div key={order.id} className="text-sm text-slate-600 flex flex-wrap justify-between gap-2 py-1">
                 <span>
-                  {formatDate(order.date)} · {order.milk ? `${order.milk.quantity_litres}L ${MILK_LABELS[order.milk.milk_type] || order.milk.milk_type}` : 'No milk'}
+                  {formatDate(order.date)} · {order.milk ? `${order.milk.quantity_litres}L${order.milk.deliveries === 2 ? ' × 2' : ''} ${MILK_LABELS[order.milk.milk_type] || order.milk.milk_type}` : 'No milk'}
                   {order.extra_items.length > 0 && ` · ${order.extra_items.map((i) => `${i.product_name} ×${i.quantity}`).join(', ')}`}
                 </span>
                 <span className="font-semibold">{rupees(order.total_amount)}</span>
@@ -890,7 +890,7 @@ function ManageSubscription({ overview, onSaved, onError }) {
             {sub.quantity_litres}L {MILK_LABELS[sub.milk_type] || sub.milk_type} · {SLOT_LABELS[sub.delivery_slot]}
           </p>
           <p className="text-xs text-slate-400 mt-0.5">
-            {rupees(sub.price_per_litre)}/L{sub.price_overridden && ' (custom rate)'} · started {formatDate(sub.start_date)}
+            {rupees(sub.price_per_litre)}/L{sub.price_overridden && ' (custom rate)'}{sub.delivery_slot === 'both' && ` · ${rupees(sub.daily_value)}/day for both deliveries`} · started {formatDate(sub.start_date)}
             {sub.created_by?.type === 'admin' && ' · set up by dairy'}
           </p>
         </div>

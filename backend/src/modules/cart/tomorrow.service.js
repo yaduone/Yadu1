@@ -2,6 +2,8 @@ const { db, admin } = require('../../config/firebase');
 const dateUtil = require('../../utils/date');
 const { isValidQuantity } = require('../../utils/validators');
 const manifestSettings = require('../settings/manifestSettings.service');
+const { resolveTargetDate } = require('./targetDate');
+const { milkLine } = require('../../utils/milk');
 const orderService = require('../orders/order.service');
 const subscriptionLifecycle = require('../subscriptions/subscription.lifecycle');
 
@@ -14,9 +16,8 @@ async function getTomorrowStatus(userId, targetDate, areaId) {
   const date = targetDate || (settings
     ? manifestSettings.cartTargetDateFromSettings(settings)
     : dateUtil.cartTargetDate());
-  const isLocked = settings
-    ? manifestSettings.isAtOrPast(settings.cutoff_time) && date === dateUtil.tomorrow()
-    : dateUtil.isPastCutoff() && date === dateUtil.tomorrow();
+  const isPastCutoff = settings ? manifestSettings.isTomorrowClosed(settings) : dateUtil.isPastCutoff();
+  const isLocked = isPastCutoff && date === dateUtil.tomorrow();
 
   // 1. Get active subscription
   const subSnap = await db
@@ -36,13 +37,7 @@ async function getTomorrowStatus(userId, targetDate, areaId) {
     // Only include milk when the subscription is deliverable on this date
     if (subscriptionLifecycle.isDeliverableOn({ ...subData, status: 'active' }, date)) {
       subscription = { id: subDoc.id, ...subData };
-      baseMilk = {
-        milk_type: subData.milk_type,
-        quantity_litres: subData.quantity_litres,
-        price_per_litre: subData.price_per_litre,
-        delivery_slot: subData.delivery_slot,
-        total: subData.quantity_litres * subData.price_per_litre,
-      };
+      baseMilk = { ...milkLine(subData), delivery_slot: subData.delivery_slot };
     }
   }
 
@@ -69,9 +64,8 @@ async function getTomorrowStatus(userId, targetDate, areaId) {
         isSkipped = true;
       } else if (overrideData.override_type === 'modify') {
         effectiveMilk = {
-          ...baseMilk,
-          quantity_litres: overrideData.modified_quantity,
-          total: overrideData.modified_quantity * baseMilk.price_per_litre,
+          ...milkLine({ ...baseMilk, quantity_litres: overrideData.modified_quantity }),
+          delivery_slot: baseMilk.delivery_slot,
         };
       }
     }
@@ -99,6 +93,11 @@ async function getTomorrowStatus(userId, targetDate, areaId) {
 
   return {
     date,
+    // `date` is the day after tomorrow once the cutoff has passed, so clients
+    // label it from these rather than assuming it means "tomorrow".
+    today: dateUtil.today(),
+    is_past_cutoff: isPastCutoff,
+    cutoff_time: settings ? settings.cutoff_time : null,
     is_locked: isLocked,
     subscription: subscription
       ? {
@@ -118,14 +117,30 @@ async function getTomorrowStatus(userId, targetDate, areaId) {
 }
 
 /**
+ * An override only means something on a day the subscription delivers. Without
+ * this check a skip before the start date showed up as a skipped delivery.
+ */
+async function assertMilkDeliveryOn(userId, date) {
+  const snap = await db
+    .collection('subscriptions')
+    .where('user_id', '==', userId)
+    .where('status', '==', 'active')
+    .get();
+  if (!snap.docs.some((doc) => subscriptionLifecycle.isDeliverableOn(doc.data(), date))) {
+    throw Object.assign(new Error(`There is no milk delivery scheduled for ${date}`), { statusCode: 400 });
+  }
+}
+
+/**
  * Modify a delivery's milk quantity (targets cartTargetDate — day-after-tomorrow if past cutoff).
  */
-async function modifyTomorrow(userId, subscriptionId, areaId, modifiedQuantity) {
+async function modifyTomorrow(userId, subscriptionId, areaId, modifiedQuantity, expectedDate = null) {
   if (!isValidQuantity(modifiedQuantity)) {
     throw Object.assign(new Error('Quantity must be 0.5-10 litres in 0.5L increments'), { statusCode: 400 });
   }
 
-  const targetDate = await manifestSettings.getCartTargetDate(areaId);
+  const targetDate = await resolveTargetDate(areaId, expectedDate);
+  await assertMilkDeliveryOn(userId, targetDate);
 
   // Upsert override
   const existingSnap = await db
@@ -158,8 +173,9 @@ async function modifyTomorrow(userId, subscriptionId, areaId, modifiedQuantity) 
 /**
  * Skip a delivery (targets cartTargetDate — day-after-tomorrow if past cutoff).
  */
-async function skipTomorrow(userId, subscriptionId, areaId) {
-  const targetDate = await manifestSettings.getCartTargetDate(areaId);
+async function skipTomorrow(userId, subscriptionId, areaId, expectedDate = null) {
+  const targetDate = await resolveTargetDate(areaId, expectedDate);
+  await assertMilkDeliveryOn(userId, targetDate);
 
   const existingSnap = await db
     .collection('next_day_overrides')
@@ -191,8 +207,8 @@ async function skipTomorrow(userId, subscriptionId, areaId) {
 /**
  * Revert an override back to default subscription (targets cartTargetDate).
  */
-async function revertOverride(userId, areaId) {
-  const targetDate = await manifestSettings.getCartTargetDate(areaId);
+async function revertOverride(userId, areaId, expectedDate = null) {
+  const targetDate = await resolveTargetDate(areaId, expectedDate);
 
   const overrideSnap = await db
     .collection('next_day_overrides')
